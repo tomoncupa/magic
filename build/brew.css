@@ -955,6 +955,7 @@ input:focus-visible,textarea:focus-visible,select:focus-visible{border-color:var
 .bs-dkbar{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3);margin:calc(-1 * var(--s3)) 0 var(--s5)}
 .bs-dkbar .bs-seg button{min-height:38px}
 .bs-dkbar .bs-dkquiet{margin-left:auto;min-height:44px}
+.bs-dkbar .bs-dkquiet ~ .bs-dkquiet{margin-left:0}
 @media (max-width:720px){ .bs-dkbar > .bs-label{display:none} .bs-dkbar .bs-seg{display:flex;flex:1 1 100%} .bs-dkbar .bs-seg button{flex:1 1 0;min-width:0;padding:0 var(--s2);white-space:normal;line-height:1.15;text-align:center} .bs-dkbar .bs-dkquiet{margin-left:0;flex:1 1 100%} }
 
 /* Combo sheet: pieces, before you start, steps, what you get */

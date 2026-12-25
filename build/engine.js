@@ -364,7 +364,7 @@ function sig(){
   var d = S.deck || [], parts = [];
   for(var i = 0; i < d.length; i++) parts.push(d[i].n + ':' + (d[i].role || ''));
   var p = S.pool || [];
-  return [S.cmd ? S.cmd.n : '', S.partner ? S.partner.n : '', S.bracket, p.length, p.length ? p[0].n : '',
+  return [S.cmd ? S.cmd.n : '', S.partner ? S.partner.n : '', S.bracket, 'dec26:' + (S.gcNames || []).length, p.length, p.length ? p[0].n : '',
     JSON.stringify(S.roleFix || {}), JSON.stringify(S.house || {}), lc(S.refuseText).length, parts.join('|')].join('#');
 }
 function basicStub(d){ return { n:d.n, prod:d.prod || [basicColour(d.n)], type:'Basic Land', o:'', cost:'', mv:0, ci:[], kw:[] }; }
@@ -489,20 +489,18 @@ function cardForName(n){ if(S.cmd && sameName(S.cmd.n, n)) return S.cmd; if(S.pa
 // comboBreaksBracket, with the target bracket as a parameter. House rules apply
 // only at his own bracket.
 function breaksAt(o, tb){
-  var mode = tb === bk() ? (hs().combo || '') : '', two = o.cards.length <= 2 && o.inf;
+  var mode = tb === bk() ? (hs().combo || '') : '', two = twoCardWin(o);
   function early(){
     var mv = o.cards.reduce(function(s, n){ var c = cardForName(n); return s + (c ? c.mv : 3); }, 0);
     return mv + (o.mvNeeded || 0) <= earlyLim();
   }
   // Combos whose result wipes out lands count as mass land destruction.
-  if(tb <= 3 && /land (?:denial|destruction)/i.test(o.result || '') && !(tb === bk() && hs().mld)) return true;
+  if(tb <= 4 && /land (?:denial|destruction)/i.test(o.result || '') && !(tb === bk() && hs().mld)) return true;
   if(mode === 'any') return false;
   if(mode === 'none') return two;
   if(mode === 'late') return two && early();
-  if(tb >= 4) return false;
-  if(tb === 1) return !!o.inf;
-  if(tb === 2) return two;
-  return two && early();
+  // Brackets 1 to 3 allow no two-card combos, early or late (Wizards, 14 Dec 2026).
+  return tb <= 3 && two;
 }
 function comboList(){
   // A what-if keeps the real deck's combos that it still holds all of, and gains the ones it completes.
@@ -1149,13 +1147,16 @@ function fixOnly(c){
   return (c.mv || 0) >= 3 && /\b(?:Artifact|Enchantment)\b/.test(c.type || '') && !/\bCreature\b/.test(c.type || '');
 }
 E.fixOnly = function(c){ try{ return fixOnly(c); }catch(e){ return false; } };
-function candidatePool(X){
+// Permanent fast mana in the deck now, and how much more bracket tb allows.
+function fastRoom(X, tb){ return BRACKETS[tb].fm - X.gcs.filter(function(n){ return isFastGC({ n:n }); }).length; }
+function candidatePool(X, tb){
+  var noFast = fastRoom(X, tb || bk()) <= 0;
   var p = S.pool || [], seen = {};
   p.forEach(function(c){ seen[lc(c.n)] = 1; });
   // Staples (staples.json) that are not on this commander's EDHREC page join the pool.
   var extra = STAP.cards.filter(function(c){ return !seen[lc(c.n)]; });
   var mono = (S.ci || []).length <= 1;
-  return p.concat(extra).filter(function(c){ return !inX(X, c.n) && okAdd(c) && !rejected(c.n) && !(mono && fixOnly(c)); });
+  return p.concat(extra).filter(function(c){ return !inX(X, c.n) && !(noFast && isFastGC(c)) && okAdd(c) && !rejected(c.n) && !(mono && fixOnly(c)); });
 }
 /* ---------- staples: build/staples.json, curated from the sources it names ----------
    Loaded once; the cards come from Scryfall through the page's card cache (sfCollection).
@@ -1204,9 +1205,9 @@ E.upgrades = swapMemo('up', function(opts){
     var outs = X.rows.filter(function(r){ return !r.cmd && !r.basic && !r.must && !r.missing && !keep[lc(r.n)] && !keep[front(r.n)]; })
       .map(function(r){ var vv = valueOf(r.c, X, true, cset); return { r:r, v:vv.v, links:vv.links, job:jobFor(r) }; })
       .sort(function(a, b){ return a.v - b.v; });
-    var ins = candidatePool(X).filter(function(c){
+    var ins = candidatePool(X, tb).filter(function(c){
       var f = feats(c);
-      if(tb <= 3 && (f.mld || (c.roles && c.roles.mld)) && !(tb === cur && hs().mld)) return false;
+      if(tb <= 4 && (f.mld || (c.roles && c.roles.mld)) && !(tb === cur && hs().mld)) return false;
       // Below bracket 4, never the missing piece of an infinite combo or one the bracket forbids.
       if(tb <= 3 && nearBad(c.n, tb)) return false;
       return true;
@@ -1256,11 +1257,13 @@ E.upgrades = swapMemo('up', function(opts){
       if(p.sd.d >= E.STEP || (p.pw && p.sd.d > -E.STEP)) tried.push(p);
     });
     tried.sort(function(a, b){ return (b.pw ? 1 : 0) - (a.pw ? 1 : 0) || b.sd.d - a.sd.d || b.g - a.g; });
-    var usedO = {}, usedI = {}, added = 0, out = [];
+    var usedO = {}, usedI = {}, added = 0, fastLeft = fastRoom(X, tb), out = [];
     tried.forEach(function(p){
       if(out.length >= 20 || usedO[p.o.r.n] || usedI[p.i.c.n]) return;
       // Only additions are counted against the limit, so any subset of these swaps stays legal.
+      if(isFastGC(p.i.c) && fastLeft <= 0) return;
       if(p.i.gc && !p.o.r.gc){ if(added >= room) return; added++; }
+      if(isFastGC(p.i.c)) fastLeft--;
       usedO[p.o.r.n] = 1; usedI[p.i.c.n] = 1;
       out.push({ out:p.o.r.n, inn:p.i.c, role:p.o.job, gain:r2(p.g), sd:p.sd, pw:!!p.pw, why:upWhy(p, lim, gcNow + added, tb, cur), outCard:p.o.r.c, own:p.i.own || '' });
     });
@@ -1319,7 +1322,10 @@ E.downgrades = swapMemo('down', function(opts){
     // 1. Game Changers over the target limit, strongest first (lands such as Gaea's Cradle too).
     var gcs = all.filter(function(r){ return r.gc; }).sort(function(a, b){ return val[b.n].v - val[a.n].v; });
     var gcCount = X.gcs.length;
-    gcs.forEach(function(r){ if(gcCount > lim){ mark(r, 5, 'Game Changer: bracket ' + tb + ' allows ' + (lim === 0 ? 'none' : lim) + '.'); gcCount--; } });
+    // Permanent fast mana the target bracket has no room for goes before the rest.
+    var fastOver = -fastRoom(X, tb);
+    gcs.forEach(function(r){ if(fastOver > 0 && isFastGC(r)){ mark(r, 5, 'Permanent fast mana: bracket ' + tb + ' allows ' + (BRACKETS[tb].fm || 'none') + '.'); gcCount--; fastOver--; } });
+    gcs.forEach(function(r){ if(!taken[r.n] && gcCount > lim){ mark(r, 5, 'Game Changer: bracket ' + tb + ' allows ' + (lim === 0 ? 'none' : lim) + '.'); gcCount--; } });
     // 2. Tutors are not cut for being tutors: Wizards took tutor limits out of every bracket (Oct 2025).
     // 3. Combos that break the target bracket: cut the weakest piece that is not the commander.
     comboList().forEach(function(o){
@@ -1334,14 +1340,14 @@ E.downgrades = swapMemo('down', function(opts){
     // 4. Fast mana, extra turns and land destruction.
     rows.forEach(function(r){
       if(tb <= 2 && r.f.fast && !/^sol ring$/i.test(r.n)) mark(r, 3, 'Fast mana: bracket ' + tb + ' decks ramp fairly.');
-      if(r.f.mld && tb <= 3) mark(r, 3, 'Mass land destruction: not allowed at bracket ' + tb + '.');
+      if(r.f.mld && tb <= 4) mark(r, 3, 'Mass land destruction: not allowed at bracket ' + tb + '.');
     });
-    // Chained extra turns are out at brackets 1 to 3; a single extra turn is fine. One that comes back
+    // More than one extra turn is out at brackets 1 to 3; a single one is fine. One that comes back
     // goes, and when there are several, all but the weakest.
     var ext = rows.filter(function(r){ return r.f.extra; }).sort(function(a, b){ return val[a.n].v - val[b.n].v; });
     if(tb <= 3) ext.forEach(function(r, k){
-      if(r.f.extraRep) mark(r, 3, 'Extra turns that come back again: bracket ' + tb + ' allows no chained extra turns.');
-      else if(k > 0) mark(r, 3, 'More than one extra-turn card: bracket ' + tb + ' allows no chained extra turns.');
+      if(r.f.extraRep) mark(r, 3, 'Extra turns that come back again: bracket ' + tb + ' allows no more than one.');
+      else if(k > 0) mark(r, 3, 'More than one extra-turn card: bracket ' + tb + ' allows no more than one.');
     });
     // 5. Then the strongest cards, at most 6, each for a clearly weaker card. Engine pieces stay.
     var ES = engineSet(X);
@@ -1932,7 +1938,7 @@ E.guides = function(){
       'Deal test hands on Build step 5 and play five turns. Note what you wished you had drawn.'));
     var turnT = (BRACKETS[b] || {}).minNone ? 0 : (BRACKETS[b] || {}).turn;
     if(sm && sm.winTurn && turnT && sm.winTurn < turnT)
-      out.push(gRow(15, 'table', 'Matches your table', 'watch', 'With nobody stopping it, the deck wins on turn ' + sm.winTurn + '. Wizards expects bracket ' + b + ' games to last at least ' + turnT + ' turns.', [],
+      out.push(gRow(15, 'table', 'Matches your table', 'watch', 'With nobody stopping it, the deck wins on turn ' + sm.winTurn + '. Wizards expects bracket ' + b + ' games to last about ' + turnT + ' turns.', [],
         'Ask the table before bringing it. Taking power out later rarely feels good, so stop adding it before here.'));
     else out.push(gRow(15, 'table', 'Matches your table', 'habit', 'A list cannot show your table. If your games end on turn 7 and this deck wins on turn 5, it is too strong for them.' + (sm && sm.winTurn ? ' Test games win on turn ' + sm.winTurn + ' here.' : ''), [],
       'Before each upgrade, ask whether your friends will still want to play against it.'));

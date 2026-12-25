@@ -256,6 +256,8 @@ function deckSheet(){
   var L = [], b = +S.bracket || 3, BR = (typeof BRACKETS !== 'undefined' && BRACKETS[b]) || { name:'' };
   L.push('Commander: ' + S.cmd.n + (S.partner ? ' and ' + S.partner.n : '') + ' (colours: ' + ((S.ci || []).join('') || 'colourless') + ')');
   L.push('Bracket: ' + b + (BR.name ? ' (' + BR.name + ')' : '') + '. Game Changer limit: ' + (gcLimit() === Infinity ? 'none' : gcLimit()) + '.');
+  // The rules changed on 14 Dec 2026, after what most models remember.
+  if(BR.desc) L.push('Bracket rules now (Wizards, 14 December 2026; your memory of them is out of date): ' + BR.desc + ' The permanent fast mana Game Changers are: ' + FAST_GC.join('; ') + '.');
   var th = typeof themeLabel === 'function' ? themeLabel() : ''; if(th && th !== 'No theme') L.push('Theme: ' + th);
   L.push('Cards: ' + (S.deck.length + (S.partner ? 2 : 1)));
   // The Game Changers as Wizards lists them now (Scryfall, read live), not as Claude remembers them: its memory

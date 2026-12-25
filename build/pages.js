@@ -1026,6 +1026,7 @@ function drawAnalysis(ctx, st){
   // Tutors as the Consistency score counts them, so the two numbers on this page agree.
   var tp = partOf(P && P.consistency, 'tutor');
   var tut = tp && tp.cards ? tp.cards.slice() : mainRows.filter(function(r){ return r.role === 'tutor' || rolesC(r.c).tutor; }).map(function(r){ return r.n; });
+  var fast = gcs.filter(function(n){ return isFastGC({ n:n }); }), fm = br.fm == null ? Infinity : br.fm;
   var houseGc = hs.gc != null && hs.gc !== '';
   var comboRow;
   if(!cb) comboRow = checkRow('Combos that win', 'Checking Commander Spellbook.', '<span class="bs-spin"></span>', null);
@@ -1033,7 +1034,7 @@ function drawAnalysis(ctx, st){
     var bad = cb.inDeck.filter(function(o){ return o.breaks; });
     comboRow = checkRow('Combos that win', cb.inDeck.length ? words(cb.inDeck.length, 'combo') + ' in the deck, from Commander Spellbook. The Synergy page lists them.' : 'Commander Spellbook finds none in this deck.',
       cb.inDeck.length, bad.length ? ['bs-bad', bad.length + ' too strong'] : ['bs-good', 'OK'],
-      bad.length ? '<ul class="pg-badcombos">' + bad.slice(0, 4).map(function(o){ return '<li>' + h(o.cards.join(' + ')) + ': ' + h(plain(o.result)) + '</li>'; }).join('') + '</ul><p class="pg-fine">These win too early for bracket ' + b + '.</p>' : '');
+      bad.length ? '<ul class="pg-badcombos">' + bad.slice(0, 4).map(function(o){ return '<li>' + h(o.cards.join(' + ')) + ': ' + h(plain(o.result)) + '</li>'; }).join('') + '</ul><p class="pg-fine">' + (b <= 3 ? 'Bracket ' + b + ' allows no two-card combos.' : 'Bracket ' + b + ' allows no mass land destruction.') + '</p>' : '');
   }
   var brHtml = '<section class="bs-panel">' +
     '<div class="bs-panel-head"><h3 class="bs-panel-title">Bracket check</h3><span class="bs-bracket pg-right" title="Bracket ' + b + ': ' + h(br.name) + '"><b>' + b + '</b><span>' + h(br.name) + '</span></span></div>' +
@@ -1041,12 +1042,14 @@ function drawAnalysis(ctx, st){
       checkRow('Game Changers', houseGc ? 'Up to ' + lim + ' allowed by your house rules (bracket ' + b + ' allows ' + (br.gc === Infinity ? 'any number' : br.gc) + ').'
           : lim === Infinity ? 'No limit at this bracket.' : lim === 0 ? 'None allowed at this bracket.' : 'Up to ' + lim + ' allowed at this bracket.', gcs.length,
         gcs.length > lim ? ['bs-bad', 'Over the limit'] : ['bs-good', 'OK'], nameList(ctx, gcs, 12, 'chk-gc')) +
+      checkRow('Permanent fast mana', (fm === Infinity ? 'No limit at this bracket.' : fm === 0 ? 'None allowed at this bracket.' : 'Up to ' + fm + ' of the Game Changers at this bracket.') + ' Sol Ring does not count.', fast.length,
+        fast.length > fm ? ['bs-bad', 'Over the limit'] : ['bs-good', 'OK'], nameList(ctx, fast, 12, 'chk-fast')) +
       comboRow +
-      checkRow('Extra turns', b <= 3 ? 'One is fine; chained extra turns (one after another) are not allowed at this bracket.' : 'No limit at this bracket.', extra.length,
+      checkRow('Extra turns', b <= 3 ? 'One is fine; planning to take more than one is not allowed at this bracket.' : 'No limit at this bracket.', extra.length,
         (b <= 3 && extra.length > 1 && !hs.extra) ? ['bs-warn', 'Check'] : ['bs-good', 'OK'], nameList(ctx, extra, 12, 'chk-extra')) +
-      checkRow('Destroys all lands', b <= 3 ? 'Not allowed at this bracket' + (hs.mld ? ', but your house rules allow it.' : '.') : 'Allowed at this bracket.', mld.length,
-        (b <= 3 && mld.length && !hs.mld) ? ['bs-bad', 'Not allowed'] : ['bs-good', 'OK'], nameList(ctx, mld, 12, 'chk-mld')) +
-      checkRow('Tutors', 'No limit at any bracket since the Wizards update of October 2025.', tut.length,
+      checkRow('Destroys all lands', b <= 4 ? 'Not allowed at this bracket' + (hs.mld ? ', but your house rules allow it.' : '.') : 'Allowed at this bracket.', mld.length,
+        (b <= 4 && mld.length && !hs.mld) ? ['bs-bad', 'Not allowed'] : ['bs-good', 'OK'], nameList(ctx, mld, 12, 'chk-mld')) +
+      checkRow('Tutors', 'No limit of their own at any bracket. The strongest count as Game Changers.', tut.length,
         ['bs-good', 'OK'], nameList(ctx, tut, 12, 'chk-tut')) +
     '</div>' +
     (br.desc ? '<p class="bs-panel-note pg-mt">' + h(br.desc) + '</p>' : '') +
@@ -1611,7 +1614,7 @@ function drawIdeas(ctx, st){
     // Pushing up: Game Changer swaps only go through once the deck itself is set to the higher bracket.
     if(ups && s.up > cur){
       var gcIn = ups.filter(function(p){ return gcC(p.inn) && !gcC(p.outCard || cardFor(p.out)); }).length;
-      var gcNow = (S.deck || []).filter(function(d){ return d.gc; }).length;
+      var gcNow = gcsIn().length;
       var lim = safe(function(){ return typeof gcLimit === 'function' ? gcLimit() : BR(cur).gc; }, BR(cur).gc);
       if(gcIn && gcNow + gcIn > lim){
         H += '<div class="bs-callout bs-gold pg-callout-act">' + ico('info') + '<p><b>' + words(gcIn, 'swap adds', 'swaps add') + ' a Game Changer.</b> The deck is set to bracket ' + cur + ', which allows ' + (lim === Infinity ? 'any number' : lim) + ' and it has ' + gcNow + '. Those swaps go through once the deck is set to bracket ' + s.up + '.</p>' +
@@ -1629,7 +1632,7 @@ function drawIdeas(ctx, st){
       var opts = []; for(var v = cur - 1; v >= 1; v--) opts.push(v);
       H += '<div class="pg-controls"><div class="pg-ctl"><span class="bs-label">Power down to</span><div class="bs-seg" role="group" aria-label="Power down to">' + opts.map(function(v){
         var on = s.down === v; return '<button class="' + (on ? 'on' : '') + '" type="button" aria-pressed="' + on + '"' + ctx.act(function(){ if(s.down !== v){ s.down = v; redraw(); } }) + '><span>Bracket ' + v + '<span class="bs-nosm">: ' + h(BR(v).name) + '</span></span></button>';
-      }).join('') + '</div></div><p class="pg-legend pg-ctl-grow">For a table that plays at bracket ' + s.down + ': Game Changers over the limit, early combos and fast mana go first, then the strongest cards.</p></div>';
+      }).join('') + '</div></div><p class="pg-legend pg-ctl-grow">For a table that plays at bracket ' + s.down + ': Game Changers over the limit, combos it does not allow and fast mana go first, then the strongest cards.</p></div>';
       if(!downs) H += loadingLine('Trying each swap on the whole deck');
       else if(downs.note) H += callout('warn', h(downs.note));
       if(downs && downs.length) H += '<div class="bs-swaps">' + downs.map(function(p){ return swapCard(ctx, p, 'down', s.down); }).join('') + '</div>';
@@ -1685,7 +1688,7 @@ function drawRecs(ctx, recs){
    ================================================================ */
 var ANALYSING = false, PROG = { t:'Starting', v:0 }, FEEDWAIT = false;
 function shelfDecks(){
-  var list = safe(function(){ return typeof shelf === 'function' ? shelf() : []; }, []);
+  var list = safe(function(){ return typeof liveShelf === 'function' ? liveShelf() : []; }, []);
   return list.filter(function(r){ return r && r.cmd; }).map(function(r){
     var sum = r.sum || null;
     // The open deck's own copy may be newer than its shelf row.

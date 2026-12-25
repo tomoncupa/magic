@@ -536,6 +536,13 @@ async function sfSearchAll(q){
   if(hit){ if(!fresh1(hit)) refreshLater(key, function(){ return sfSearchFetch(q); }); return hit.v; }
   return sfSearchFetch(q);
 }
+// The Game Changers list decides what is allowed, so a copy from another day is only used when Scryfall does not answer.
+async function gcSearch(){
+  var q = 'is:gamechanger', hit = await cacheEntry('q:' + q);
+  if(hit && fresh1(hit)) return hit.v;
+  try{ var l = await sfSearchFetch(q); if(l.length) return l; }catch(e){ if(!hit) throw e; }
+  return hit ? hit.v : [];
+}
 async function sfSearchFetch(q){
   var key = 'q:' + q, out = [], page = await sf('/cards/search?q=' + encodeURIComponent(q));
   while(page){
@@ -761,17 +768,22 @@ function pct(x){ return Math.round(x * 100) + '%'; }
 function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(ch){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[ch]; }); }
 function pipHtml(ci){ return (ci.length ? ci : ['C']).map(function(c){ return '<span class="pip ' + c + '">' + c + '</span>'; }).join(' '); }
 
-/* ============ brackets (Wizards, Feb 9 2026 update) ============ */
-// turn: the fewest turns Wizards expects a game at this bracket to last (Oct 21 2025 update). Bracket 5 has
+/* ============ brackets (Wizards, Dec 14 2026 update) ============ */
+// fm: how many of its Game Changers may be permanent fast mana (FAST_GC). page: EDHREC's address for the bracket,
+// which still uses the old names (checked 2026-12-25), so it does not follow the new ones.
+// turn: how many turns Wizards expects you to get before a game at this bracket ends. Bracket 5 has
 // no minimum (minNone); its 4 is only how far ahead the test games look for a win card.
 var BRACKETS = {
-  1:{ name:'Exhibition', gc:0, desc:'Theme first, winning second. No Game Changers, no two-card infinite combos, no mass land destruction, no chained extra turns.', turn:9, page:'exhibition' },
-  2:{ name:'Core', gc:0, desc:'Preconstructed-deck power. Same limits as Exhibition.', turn:8, page:'core' },
-  3:{ name:'Upgraded', gc:3, desc:'Tuned decks. Up to 3 Game Changers, no early two-card infinite combos, no mass land destruction, no chained extra turns.', turn:6, page:'upgraded' },
-  4:{ name:'Optimized', gc:Infinity, desc:'High power. No restrictions beyond the banned list.', turn:4, page:'optimized' },
-  5:{ name:'cEDH', gc:Infinity, desc:'Competitive. Built to win as fast as possible, with the tournament field in mind.', turn:4, minNone:true, page:'cedh' }
+  1:{ name:'Exhibition', gc:0, fm:0, desc:'Theme first, winning second. No Game Changers, no two-card combos, no mass land destruction, no more than one extra turn.', turn:9, page:'exhibition' },
+  2:{ name:'Battlecruiser', gc:0, fm:0, desc:'Longer games that build up slowly. Same limits as Exhibition.', turn:8, page:'core' },
+  3:{ name:'Clash', gc:3, fm:0, desc:'Tuned decks. Up to 3 Game Changers, none of them permanent fast mana. No two-card combos, no mass land destruction, no more than one extra turn.', turn:7, page:'upgraded' },
+  4:{ name:'High-Power', gc:6, fm:3, desc:'Explosive, well-tuned decks. Up to 6 Game Changers, at most 3 of them permanent fast mana. Two-card combos and extra turns are fine. No mass land destruction.', turn:5, page:'optimized' },
+  5:{ name:'Unlimited', gc:Infinity, fm:Infinity, desc:'No limits beyond the banned list. Built to win as fast as possible, tournament decks (cEDH) included.', turn:4, minNone:true, page:'cedh' }
 };
-var BRACKET_SRC = '<a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-february-9-2026" target="_blank" rel="noopener">Wizards, Commander Brackets update, 9 Feb 2026</a>';
+var BRACKET_SRC = '<a href="https://magic.wizards.com/en/news/announcements/commander-brackets-beta-update-december-14-2026" target="_blank" rel="noopener">Wizards, Commander Brackets update, 14 Dec 2026</a>';
+// The Game Changers Wizards files under Permanent Fast Mana (14 Dec 2026). Scryfall marks Game Changers but not
+// their category, so this list is by hand: check it at each bracket update (next: 8 Mar 2027). Sol Ring is not one.
+var FAST_GC = ['Ancient Tomb', 'Chrome Mox', 'Gaea\'s Cradle', 'Gemstone Caverns', 'Grim Monolith', 'Lion\'s Eye Diamond', 'Mana Vault', 'Mishra\'s Workshop', 'Mox Amber', 'Mox Diamond', 'Mox Opal', 'Serra\'s Sanctum'];
 
 // One-line pitch and a speed estimate for the themes EDHREC offers most often.
 var THEMES = {
@@ -838,6 +850,14 @@ var SPEED_TURN = { fast:'around turn 6-7', medium:'around turn 8-9', slow:'turn 
 // Each deck is kept on its own; the shelf lists them. forge.state was the single deck before.
 var CUR = lsGet('forge.cur');
 function shelf(){ try{ return JSON.parse(lsGet('forge.decks') || '[]'); }catch(e){ return []; } }
+// Originals (Tom, 2026-12-25: "Copy my old decks to immortalize"): locked copies of decks as they were before a
+// bracket update. S.old and row.old hold the update's date. They stay out of everything that reads his working decks.
+function liveShelf(){ return shelf().filter(function(r){ return !r.old; }); }
+function lockSig(x){
+  var nm = function(l){ return (l || []).map(function(d){ return d.n + '*' + (d.q || 1); }).sort(); }, b = x.boards || {};
+  return JSON.stringify([x.cmd ? x.cmd.n : '', x.partner ? x.partner.n : '', x.companion || '', x.bracket || 0, nm(x.deck), nm(b.side), nm(b.maybe)]);
+}
+var OLD_MSG = 'This is an original, so its list stays as it is. Change the working deck instead.';
 function putShelf(list){ lsSet('forge.decks', JSON.stringify(list)); }
 function newId(){ return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 (function migrate(){
@@ -883,6 +903,10 @@ function save(opts){
   // Two windows on one deck (two app windows, or the app and a browser tab) each hold their own S.
   // Every save carries a revision number: a window holding an older copy never writes over a newer
   // one; it takes the newer copy instead and says so (takeStoredCopy).
+  if(S.old){
+    var kept = loadId(CUR), oId = CUR;
+    if(kept && lockSig(kept) !== lockSig(S)){ setTimeout(function(){ if(CUR === oId) takeStoredCopy(OLD_MSG); }, 0); return; }
+  }
   var stored = old ? +old.rev || 0 : 0;
   if(S.rev != null && stored > S.rev && lsGet('forge.deck.' + CUR)){ var sId = CUR; setTimeout(function(){ if(CUR === sId) takeStoredCopy(); }, 0); return; }
   S.rev = Math.max(+S.rev || 0, stored) + 1;
@@ -898,6 +922,7 @@ function save(opts){
   if(S.mox){ row.mox = { id:S.mox.id, upd:S.mox.updated || '', url:S.mox.url || '' }; row.chg = moxDiff().count; }
   else if(S.from && S.from.url) row.from = S.from.url;   // a deck imported from someone else's link
   if(S.sum) row.sum = S.sum;
+  if(S.old) row.old = S.old;
   if(old && old.hid) row.hid = 1;   // hidden from Your decks stays hidden
   if(opts && opts.quiet && old){ row.at = old.at; list[i] = row; }
   else { if(i >= 0) list.splice(i, 1); list.unshift(row); }
@@ -907,7 +932,7 @@ function save(opts){
 function load(){ try{ var j = JSON.parse(lsGet('forge.deck.' + CUR) || 'null'); return j && j.step ? j : null; }catch(e){ return null; } }
 // Another window saved this deck: take its copy (keeping the card data when it still covers every
 // card), drop this window's Undo list (it was for the old copy), redraw, and say so.
-function takeStoredCopy(){
+function takeStoredCopy(say){
   var old = S, x = loadId(CUR); if(!x) return false;
   if(old && old.pool && x.cmd && old.cmd && x.cmd.n === old.cmd.n && (x.partner ? x.partner.n : '') === (old.partner ? old.partner.n : '')){
     x.base = old.base;
@@ -917,7 +942,7 @@ function takeStoredCopy(){
   }
   S = x; SWUNDO = []; POOLP = null;
   closeSwap(); closeMenu(); closeAllSheets();
-  toast('<b data-nolink>' + esc(deckTitle(shelfRow(CUR) || { name:S.name, cmd:S.cmd ? S.cmd.n : '' })) + '</b> was changed in another window, so this one now shows those changes.', { ms:7000 });
+  toast(say ? esc(say) : '<b data-nolink>' + esc(deckTitle(shelfRow(CUR) || { name:S.name, cmd:S.cmd ? S.cmd.n : '' })) + '</b> was changed in another window, so this one now shows those changes.', { ms:7000 });
   if(APP.view === 'deck') render();
   return true;
 }
@@ -1230,10 +1255,10 @@ function houseHtml(){
     '<div class="grid2">' +
       '<div><label class="lab" for="hGc">Game Changer limit</label><input type="number" id="hGc" min="0" max="99" value="' + (h.gc != null ? h.gc : '') + '" placeholder="' + (B.gc === Infinity ? 'none' : B.gc) + '"><p class="small" style="margin-top:6px">Blank keeps the bracket\'s ' + (B.gc === Infinity ? 'no limit' : B.gc) + '.</p></div>' +
       '<div><label class="lab" for="hFree">Game Changers that don\'t count, one per line</label><textarea id="hFree" placeholder="Rhystic Study">' + esc(h.gcFree || '') + '</textarea></div>' +
-      '<div><label class="lab" for="hCombo">Two-card infinite combos</label><select id="hCombo">' +
+      '<div><label class="lab" for="hCombo">Two-card combos</label><select id="hCombo">' +
         [['', 'As the bracket says'], ['none', 'Never'], ['late', 'Only late in the game'], ['any', 'Always allowed']].map(function(o){ return '<option value="' + o[0] + '"' + ((h.combo || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') +
       '</select></div>' +
-      '<div><label class="lab" for="hEarly">"Late" means the pieces cost more than</label><input type="number" id="hEarly" min="1" max="30" value="' + earlyMv() + '"><p class="small" style="margin-top:6px">Mana in total. Used by bracket 3 and by "Only late".</p></div>' +
+      '<div><label class="lab" for="hEarly">"Late" means the pieces cost more than</label><input type="number" id="hEarly" min="1" max="30" value="' + earlyMv() + '"><p class="small" style="margin-top:6px">Mana in total. Used by "Only late in the game".</p></div>' +
     '</div><div class="stack" style="margin-top:12px">' +
       flag('mld', 'Allow mass land destruction', 'Armageddon and friends can be picked.') +
       flag('extra', 'Allow extra-turn cards freely', 'More than one, and chained.') +
@@ -1253,7 +1278,7 @@ function drawGcBox(){
   var box = $('gcBox'); if(!box) return;
   if(!GCALL){
     box.innerHTML = '<p class="note"><span class="busy"></span>Reading the Game Changers list from Scryfall</p>';
-    sfSearchAll('is:gamechanger').then(function(l){ GCALL = l; S.gcNames = l.map(function(x){ return x.n; }); drawGcBox(); }, function(e){ box.innerHTML = '<p class="bad">' + esc(e.message) + '</p>'; });
+    gcSearch().then(function(l){ GCALL = l; S.gcNames = l.map(function(x){ return x.n; }); drawGcBox(); }, function(e){ box.innerHTML = '<p class="bad">' + esc(e.message) + '</p>'; });
     return;
   }
   var lim = gcLimit(), mine = gcMode() === 'mine', picks = S.gcPick || [];
@@ -1290,6 +1315,7 @@ function onGcClick(e){
     else {
       var counted = S.gcPick.filter(function(x){ return !gcFree(x); }).length;
       if(!gcFree(n) && counted >= gcLimit()){ msg('<span class="warn">The limit is ' + gcLimit() + '. Untick one first, or raise it under House rules.</span>'); return true; }
+      if(isFastGC({ n:n }) && S.gcPick.filter(function(x){ return isFastGC({ n:x }); }).length >= fastLimit()){ msg('<span class="warn">Bracket ' + S.bracket + ' allows ' + (fastLimit() || 'no') + ' permanent fast mana.</span>'); return true; }
       S.gcPick.push(n);
       var card = (GCALL || []).filter(function(c){ return c.n === n; })[0];
       if(card) inPool(Object.assign({}, card));
@@ -1386,9 +1412,9 @@ async function loadPool(onStep){
     c.roles = rolesOf(c);
     pool.push(c);
   });
-  var gcList = await sfSearchAll('is:gamechanger');
+  var gcList = await gcSearch();
   alive();
-  s.gcNames = gcList.map(function(x){ return x.n; });
+  s.gcNames = gcList.map(function(x){ return x.n; }); syncGc();
   s.pool = pool; s.missingMust = must.filter(function(n){ return !pool.some(function(c){ return sameName(c.n, n); }); });
   return pool;
 }
@@ -1520,7 +1546,18 @@ function house(){ return S.house || (S.house = {}); }
 function bracketOf(){ return BRACKETS[S.bracket] || BRACKETS[3]; }
 function gcLimit(){ var h = house(); return h.gc != null && h.gc !== '' ? +h.gc : bracketOf().gc; }
 function gcFree(n){ return lines(house().gcFree).some(function(m){ return sameName(n, m); }); }
-function rawGC(c){ return !!(c.gc || (S.gcNames || []).indexOf(c.n) >= 0); }
+// The list as read from Scryfall wins over the mark a saved card carries, which can be from before an update.
+function rawGC(c){ var L = S.gcNames || []; return L.length ? L.indexOf(c.n) >= 0 : !!c.gc; }
+function isFastGC(c){ return FAST_GC.indexOf(c.n) >= 0 && !gcFree(c.n); }
+function fastLimit(){ return bracketOf().fm; }
+// The Game Changers in a list of deck entries, the commander's own included: it counts toward the limit.
+function gcsIn(deck){ return [S.cmd, S.partner].filter(function(c){ return c && isGC(c); }).concat((deck || S.deck || []).filter(function(d){ return d.gc; })).map(function(d){ return d.n; }); }
+// Would this card go past the Game Changer limit, or the bracket's limit on permanent fast mana?
+function gcFull(c, deck){
+  if(!isGC(c)) return false;
+  var g = gcsIn(deck);
+  return g.length >= gcLimit() || (isFastGC(c) && g.filter(function(n){ return isFastGC({ n:n }); }).length >= fastLimit());
+}
 // A Game Changer on the free-pass list plays without counting toward the limit.
 function isGC(c){ return rawGC(c) && !gcFree(c.n); }
 // 'auto': the builder picks the strongest Game Changers up to the limit. 'mine': only the ones he ticked.
@@ -1545,7 +1582,7 @@ function allowed(c, deckNames){
   if(!withinCI(c)) return false;
   if(sameName(c.n, S.cmd.n) || (S.partner && sameName(c.n, S.partner.n))) return false;
   if(lines(S.refuseText).some(function(n){ return sameName(c.n, n); })) return false;
-  if(S.bracket <= 3 && c.roles.mld && !house().mld) return false;
+  if(S.bracket <= 4 && c.roles.mld && !house().mld) return false;
   if(gcBlocked(c)) return false;
   if(/Background/.test(c.type) && !/Choose a Background/.test(S.cmd.o)) {}
   return true;
@@ -1564,7 +1601,7 @@ function entry(c, role, flag){
 }
 // The free-pass list can change after cards are in; every count reads d.gc, so it is kept current.
 function syncGc(){
-  (S.deck || []).forEach(function(d){ if(d.basic) return; if(d.gc0 == null) d.gc0 = !!d.gc; d.gc = d.gc0 && !gcFree(d.n); });
+  (S.deck || []).forEach(function(d){ if(d.basic) return; d.gc0 = rawGC({ n:d.n, gc:d.gc0 == null ? d.gc : d.gc0 }); d.gc = d.gc0 && !gcFree(d.n); });
 }
 function inDeckAlready(c){ return !anyNumber(c) && S.deck.some(function(d){ return sameName(d.n, c.n) || sameName(c.n, d.n); }); }
 // His ticked Game Changers go in first, like must-includes.
@@ -1575,12 +1612,11 @@ function gcPickCards(){
 function poolCard(n){ return (S.pool || []).filter(function(c){ return sameName(c.n, n); })[0]; }
 
 function buildDeck(){
-  var q = S.quotas, pool = S.pool, deck = [], used = {}, gcs = 0, extras = 0;
+  var q = S.quotas, pool = S.pool, deck = [], used = {}, extras = 0;
   function take(c, role, flag){
     if(used[c.n]) return false;
-    if(isGC(c) && flag !== 'must'){ if(gcs >= gcLimit()) return false; }
+    if(flag !== 'must' && gcFull(c, deck)) return false;
     if(c.roles.extra && S.bracket <= 3 && !house().extra && flag !== 'must'){ if(extras >= 1) return false; extras++; }
-    if(isGC(c)) gcs++;
     used[c.n] = 1; deck.push(entry(c, role, flag)); return true;
   }
   var ranked = pool.filter(function(c){ return allowed(c); }).sort(function(a, b){ return score(b) - score(a); });
@@ -1640,7 +1676,7 @@ function fillLands(deck, used, ranked, target){
     var need = multi ? 0.15 : 0.3;
     if(!makesOurs && (b.inc || 0) < 0.4) return;
     if((b.inc || 0) < need && !(c.stats.theme && c.stats.theme.inc > need)) return;
-    if(isGC(c) && deck.filter(function(d){ return d.gc; }).length >= gcLimit()) return;
+    if(gcFull(c, deck)) return;
     used[c.n] = 1; var e = entry(c, 'lands'); deck.push(e); have.push(e);
   });
   // Basics go to whichever colour is furthest below its target.
@@ -1831,10 +1867,9 @@ function onBuildClick(e){
 }
 function candidatesFor(role, exclude){
   var inDeck = {}; S.deck.forEach(function(d){ inDeck[d.n] = 1; });
-  var gcs = S.deck.filter(function(d){ return d.gc; }).length;
   return S.pool.filter(function(c){
     if(inDeck[c.n] || c.n === exclude || !allowed(c)) return false;
-    if(isGC(c) && gcs >= gcLimit()) return false;
+    if(gcFull(c, S.deck)) return false;
     if(role === 'lands') return isLand(c);
     if(isLand(c)) return false;
     return role === 'synergy' ? true : !!c.roles[ROLE_KEY[role]];
@@ -1845,10 +1880,10 @@ function candidatesFor(role, exclude){
 var SW = null, SWUNDO = [];
 function swapCandidates(d, mode){
   var inDeck = {}; S.deck.forEach(function(x){ inDeck[x.n] = 1; });
-  var gcs = S.deck.filter(function(x){ return x.gc; }).length - (d.gc ? 1 : 0), key = ROLE_KEY[d.role];
+  var rest = S.deck.filter(function(x){ return x !== d; }), key = ROLE_KEY[d.role];
   return S.pool.filter(function(c){
     if(inDeck[c.n] || !allowed(c) || unreleased(c)) return false;
-    if(isGC(c) && gcs >= gcLimit()) return false;
+    if(gcFull(c, rest)) return false;
     if(d.role === 'lands') return isLand(c) && !isBasic(c);
     if(isLand(c)) return false;
     return mode === 'any' || d.role === 'synergy' || !!c.roles[key];
@@ -1934,10 +1969,8 @@ function startDraft(){
     if(!withinCI(c)){ dropped.push(c.n + ' (outside the colour identity)'); return; }
     used[c.n] = 1; deck.push(entry(c, isLand(c) ? 'lands' : primaryRole(c), 'must'));
   });
-  var gcIn = deck.filter(function(d){ return d.gc; }).length;
   gcPickCards().forEach(function(c){
-    if(used[c.n] || (isGC(c) && gcIn >= gcLimit())) return;
-    if(isGC(c)) gcIn++;
+    if(used[c.n] || gcFull(c, deck)) return;
     used[c.n] = 1; deck.push(entry(c, isLand(c) ? 'lands' : primaryRole(c), 'gcpick'));
   });
   S.deck = deck; S.dropped = dropped; S.landShort = 0; S.side = null; S.fixes = []; S.deckPlan = planKey();
@@ -2010,7 +2043,7 @@ function edhLine(c){
   if(b && b.pd) return 'In ' + pct(b.inc) + ' of ' + S.cmd.n.split(',')[0] + ' decks, synergy ' + (b.syn >= 0 ? '+' : '') + pct(b.syn) + (t && t.pd ? '; ' + pct(t.inc) + ' of ' + themeWord() + ' decks' : '') + '.';
   return 'Not on this commander\'s EDHREC page.';
 }
-function draftGcs(extra){ return S.deck.filter(function(d){ return d.gc; }).length + (extra || 0); }
+function draftGcs(extra){ return gcsIn().length + (extra || 0); }
 function rankedFor(job){
   var list = job === 'lands' ? candidatesFor('lands').filter(function(c){ return !isBasic(c); }) : candidatesFor(job);
   return list.map(function(c){ return { c:c, s:score(c) + fit(c).bonus }; }).sort(function(a, b){ return b.s - a.s; }).map(function(x){ return x.c; });
@@ -2132,7 +2165,7 @@ async function readRound(job, text){
   var todo = want.filter(function(x){ return !poolCard(String(x.name)); }).map(function(x){ return { n:String(x.name) }; });
   var got = todo.length ? await sfCollection(todo) : { cards:{} };
   var inDeck = {}; S.deck.forEach(function(d){ inDeck[d.n] = 1; });
-  var ok = [], dropped = [], gcs = draftGcs(), named = {};
+  var ok = [], dropped = [], named = {};
   want.forEach(function(x){
     var nm = String(x.name), c = poolCard(nm) || got.cards[nm.toLowerCase()];
     if(!c){ dropped.push(nm + ' (not found)'); return; }
@@ -2144,7 +2177,7 @@ async function readRound(job, text){
     else if(unreleased(c)) why = 'not out yet';
     else if(!allowed(c)) why = c.legal !== 'legal' ? 'not legal' : !withinCI(c) ? 'outside the colours' : 'breaks a rule you set';
     else if((job === 'lands') !== isLand(c)) why = job === 'lands' ? 'not a land' : 'a land';
-    else if(isGC(c) && gcs >= gcLimit()) why = 'Game Changer over the limit';
+    else if(gcFull(c, S.deck)) why = isFastGC(c) ? 'fast mana over the bracket limit' : 'Game Changer over the limit';
     if(why){ dropped.push(c.n + ' (' + why + ')'); return; }
     ok.push({ n:c.n, why:String(x.why || ''), c:c });
   });
@@ -2186,10 +2219,9 @@ function fillJob(job){
     var ranked = S.pool.filter(function(c){ return allowed(c); }).sort(function(a, b){ return score(b) - score(a); });
     fillLands(S.deck, used, ranked, (jobHave().lands || 0) + open);
   } else {
-    var gcs = draftGcs();
     rankedFor(job).forEach(function(c){
       if(openSlots(job) <= 0 || inDeckAlready(c)) return;
-      if(isGC(c)){ if(gcs >= gcLimit()) return; gcs++; }
+      if(gcFull(c, S.deck)) return;
       var e = entry(c, job); e.why = ROLE_NAMES[job] + '. ' + edhLine(c) + ' ' + fitLine(c); S.deck.push(e);
     });
   }
@@ -2349,9 +2381,10 @@ async function validate(combos){
   S.deck.forEach(function(d){ var c = cardOf(d); if(!c || d.basic) return; if(c.legal !== 'legal') illegal.push(d.n); if(!withinCI(c)) outside.push(d.n); });
   (illegal.length ? r.fails : r.passes).push({ k:'legal', t:illegal.length ? 'Not legal in Commander: ' + illegal.join(', ') + '.' : 'Every card is legal in Commander (Scryfall).' });
   (outside.length ? r.fails : r.passes).push({ k:'ci', t:outside.length ? 'Outside the colour identity: ' + outside.join(', ') + '.' : 'Every card is inside ' + (S.ci.join('') || 'colourless') + '.' });
-  var gcs = S.deck.filter(function(d){ return d.gc; }).map(function(d){ return d.n; });
+  var gcs = gcsIn(), fast = gcs.filter(function(n){ return isFastGC({ n:n }); });
   var lim = gcLimit();
   (gcs.length > lim ? r.fails : r.passes).push({ k:'gc', t:'Game Changers: ' + gcs.length + ' (limit ' + (lim === Infinity ? 'none' : lim) + ' at bracket ' + S.bracket + ')' + (gcs.length ? ': ' + gcs.join(', ') : '') + '.' });
+  if(fast.length && fastLimit() !== Infinity) (fast.length > fastLimit() ? r.fails : r.passes).push({ k:'fast', t:'Permanent fast mana: ' + fast.length + ' (bracket ' + S.bracket + ' allows ' + (fastLimit() || 'none') + '): ' + fast.join(', ') + '.' });
 
   // Combos
   r.combos = []; r.near = [];
@@ -2414,14 +2447,17 @@ async function validate(combos){
   var landOk = r.sim.t3 >= 0.75 && r.sim.p3 >= 0.4;
   (landOk ? r.passes : r.fails).push({ k:'lands7', t:'Opening 7 with 3 or more lands: ' + pct(r.sim.p3) + '; land drops or cheap ramp through turn 3: ' + pct(r.sim.t3) + (landOk ? '.' : '. Floors are 40% and 75% (rule of thumb).') });
   var turn = BRACKETS[S.bracket].turn;
-  var early = r.sim.winTurn && r.sim.winTurn < turn && S.bracket <= 3 && !house().fast;
-  (early ? r.fails : r.passes).push({ k:'speed', t:'Estimated goldfish win around turn ' + (r.sim.winTurn || '15+') + '; Wizards expects bracket ' + S.bracket + ' games to last at least ' + turn + ' turns.' + (early ? ' Too fast for this bracket.' : '') });
+  var early = r.sim.winTurn && r.sim.winTurn < turn && S.bracket <= 4 && !house().fast;
+  (early ? r.fails : r.passes).push({ k:'speed', t:'Estimated goldfish win around turn ' + (r.sim.winTurn || '15+') + (BRACKETS[S.bracket].minNone ? '.' : '; Wizards expects bracket ' + S.bracket + ' games to last about ' + turn + ' turns.') + (early ? ' Too fast for this bracket.' : '') });
   S.check = { fails:r.fails.length };
   save();
   return r;
 }
+// Wizards does not define a two-card combo. Here: two cards that go infinite, end the game or lock the table.
+function twoCardWin(o){ return o.cards.length <= 2 && (!!o.inf || /infinite|win the game|loses? the game|\block\b/i.test(o.res || o.result || '')); }
 function comboBreaksBracket(o){
-  var mode = house().combo || '', two = o.cards.length <= 2 && o.inf;
+  var mode = house().combo || '', two = twoCardWin(o);
+  if(S.bracket <= 4 && !house().mld && /land (?:denial|destruction)/i.test(o.res || o.result || '')) return true;
   function early(){
     var mv = o.cards.reduce(function(s, n){ var c = poolCard(n) || (sameName(n, S.cmd.n) ? S.cmd : S.partner && sameName(n, S.partner.n) ? S.partner : null); return s + (c ? c.mv : 3); }, 0);
     return mv + o.mvNeeded <= earlyMv();
@@ -2429,11 +2465,8 @@ function comboBreaksBracket(o){
   if(mode === 'any') return false;
   if(mode === 'none') return two;
   if(mode === 'late') return two && early();
-  if(S.bracket >= 4) return false;
-  if(S.bracket <= 2) return two;
-  // Bracket 3 allows two-card infinites late in the game only. "Early" is not defined
-  // by Wizards; this treats pieces costing 6 mana or less in total as early (estimate).
-  return two && early();
+  // Brackets 1 to 3 allow no two-card combos, early or late (Wizards, 14 Dec 2026).
+  return S.bracket <= 3 && two;
 }
 // Goldfish simulation: no opponents, on the play.
 // A random number maker that starts from a word: the same word always gives the same numbers.
@@ -2620,7 +2653,14 @@ function autoFixList(r){
   });
   // Game Changers over the limit: swap the weakest for a non-GC doing the same job.
   var lim = gcLimit(), gcs = cutFor(function(d){ return d.gc && !d.must; });
-  while(S.deck.filter(function(d){ return d.gc; }).length > lim && gcs.length){
+  // Permanent fast mana past the bracket's own limit goes first.
+  var fastN = function(){ return gcsIn().filter(function(n){ return isFastGC({ n:n }); }).length; };
+  cutFor(function(d){ return d.gc && !d.must && isFastGC(d); }).forEach(function(d){
+    if(fastN() <= fastLimit()) return;
+    gcs.splice(gcs.indexOf(d), 1);
+    swapOut(d, candidatesFor(d.role, d.n).filter(function(c){ return !isGC(c); })[0], 'bracket ' + S.bracket + ' fast mana rule', log);
+  });
+  while(gcsIn().length > lim && gcs.length){
     var d = gcs.shift(), rep = candidatesFor(d.role, d.n).filter(function(c){ return !isGC(c); })[0];
     swapOut(d, rep, 'Game Changer limit', log);
   }
@@ -2895,7 +2935,7 @@ function makeSide(){
   var used = {};
   var up = [], down = [];
   var nextLim = S.bracket < 5 ? Math.max(gcLimit(), BRACKETS[S.bracket + 1].gc) : 0;
-  var gcNow = S.deck.filter(function(d){ return d.gc; }).length;
+  var gcNow = gcsIn().length, fastNow = gcsIn().filter(function(n){ return isFastGC({ n:n }); }).length;
   if(S.bracket < 5){
     // Up: the strongest cards not in the deck, including Game Changers the next bracket allows.
     var ins = S.pool.filter(function(c){
@@ -2909,12 +2949,13 @@ function makeSide(){
       if(up.length >= 10) return;
       var c = x.c;
       if(isGC(c) && gcNow + gcAdd >= nextLim) return;
+      if(isFastGC(c) && fastNow >= BRACKETS[S.bracket + 1].fm) return;
       var role = primaryRole(c);
       // Never cut a Game Changer to power up, and only swap for a clear gain.
       var outs = S.deck.filter(function(d){ return !d.must && !d.basic && !d.gc && d.role === role && !used[d.n] && Math.abs(d.mv - c.mv) <= 1; })
         .sort(function(a, b){ return score(cardOf(a)) - score(cardOf(b)); });
       var o = outs[0]; if(!o || score(cardOf(o)) + 0.15 >= x.s) return;
-      used[o.n] = 1; if(isGC(c)) gcAdd++;
+      used[o.n] = 1; if(isGC(c)) gcAdd++; if(isFastGC(c)) fastNow++;
       up.push({ out:o.n, outMv:o.mv, inn:c.n, inMv:c.mv, why:(isGC(c) ? 'Game Changer. ' : '') + ROLE_NAMES[role] + ', ' + why(c, role).replace(/^[^.]+\. /, '') });
     });
   }
@@ -3022,7 +3063,7 @@ function primerMd(){
     S.side.up.forEach(function(p){ L.push('- Power Up: ' + p.out + ' -> ' + p.inn); });
     S.side.down.forEach(function(p){ L.push('- Power Down: ' + p.out + ' -> ' + p.inn); });
   }
-  L.push('', 'Sources: Scryfall (cards, legality), EDHREC (popularity, synergy), Commander Spellbook (combos), Wizards (brackets, 9 Feb 2026).');
+  L.push('', 'Sources: Scryfall (cards, legality), EDHREC (popularity, synergy), Commander Spellbook (combos), Wizards (brackets, 14 Dec 2026).');
   return L.join('\n') + '\n';
 }
 VIEW[7] = function(){
@@ -3380,6 +3421,7 @@ function changeToast(x){
 function changeDeck(outName, inCard, why, undo, o){
   o = o || {};
   if(!S.cmd) return 'No deck is open.';
+  if(S.old) return OLD_MSG;
   var i = -1, k;
   if(outName){
     for(k = S.deck.length - 1; k >= 0 && i < 0; k--) if(S.deck[k].n === outName) i = k;
@@ -3951,7 +3993,7 @@ function analyseAll(onProgress){
   ANALYSE.busy = true; ANALYSE.cancel = false; ANALYSE.parked = null;
   hideToast();   // an Undo on a toast from before must not land on a deck being analysed
   ANALYSE.p = (async function(){
-    var keepId = CUR, keepS = S, rows = shelf().filter(function(r){ return r.cmd; }), total = rows.length, done = 0, errors = [];
+    var keepId = CUR, keepS = S, rows = liveShelf().filter(function(r){ return r.cmd; }), total = rows.length, done = 0, errors = [];
     ANALYSE.keepId = keepId; ANALYSE.keepS = keepS;
     if(S.cmd) save({ quiet:true });
     for(var i = 0; i < rows.length && !ANALYSE.cancel; i++){
@@ -4259,7 +4301,7 @@ function renderHead(){
   }).join('');
   $('deckRowIn').innerHTML = (art ? '<img class="bs-deck-art" src="' + esc(art) + '" alt="">' : '<span class="bs-deck-art"></span>') +
     '<div class="bs-deck-id"><button class="bs-deck-name" type="button" id="deckName" title="Rename this deck"><span>' + esc(title) + '</span></button>' +
-    '<div class="bs-deck-meta">' + (S.cmd ? '<span class="bs-pips">' + pipHtml(S.ci) + '</span>' : '') + br + '<span class="bs-num">' + n + ' card' + (n === 1 ? '' : 's') + '</span></div></div>' +
+    '<div class="bs-deck-meta">' + (S.cmd ? '<span class="bs-pips">' + pipHtml(S.ci) + '</span>' : '') + br + '<span class="bs-num">' + n + ' card' + (n === 1 ? '' : 's') + '</span>' + (S.old ? '<span class="bs-badge bs-gold">Original, locked</span>' : '') + '</div></div>' +
     '<nav class="bs-dtabs" aria-label="This deck">' + tabs + '</nav>';
 }
 /* Setup on the PC copy (Tom, 2026-11-16: friends pick "either Gemini or a prompt to Claude"): whose Moxfield
@@ -4399,7 +4441,7 @@ function drawPage(id){
 /* ---------- the Decks page ---------- */
 var BASIC_CARDS = {};
 // Sort and "hide Moxfield notes" on Your decks (Tom, 2026-10-19). Both are views, kept on this device.
-var SHOW_REMOTE = false;
+var SHOW_REMOTE = false, SHOW_OLD = false;   // SHOW_OLD: Your decks shows the originals, this visit only
 var DK_SORTS = [['name', 'Name'], ['at', 'Last changed'], ['br', 'Bracket'], ['ci', 'Colours']];
 function dkSort(){ var s = lsGet('brew.dksort'); return DK_SORTS.some(function(x){ return x[0] === s; }) ? s : 'name'; }
 function moxQuiet(){ return lsGet('brew.moxquiet') === '1'; }
@@ -4412,6 +4454,7 @@ function hideDeck(id, on){
 }
 function tileBadges(x, newer){
   var q = moxQuiet();
+  if(x.old) return '<span class="bs-badge bs-gold">Original, before ' + esc(relDate({ rel:x.old })) + '</span>';
   return (x.hid ? '<span class="bs-badge bs-dashed">Hidden</span>' : '') + (x.mox ? '<span class="bs-badge bs-info">Moxfield</span>' : x.src ? '<span class="bs-badge">Imported</span>' : '<span class="bs-badge bs-dashed">Draft</span>') +
     (q ? '' : (x.chg ? '<span class="bs-badge bs-gold">' + x.chg + ' change' + (x.chg > 1 ? 's' : '') + ' to send</span>' : '') +
     (newer ? '<span class="bs-badge bs-warn">Newer on Moxfield</span>' : '') +
@@ -4447,7 +4490,7 @@ function deckTile(x){
         (x.bracket && BRACKETS[x.bracket] ? '<span class="bs-bracket" title="Bracket ' + x.bracket + ': ' + BRACKETS[x.bracket].name + '"><b>' + x.bracket + '</b><span>' + BRACKETS[x.bracket].name + '</span></span>' : '') +
         '<span class="bs-num">' + x.n + ' cards</span>' + (!x.mox && x.step && x.step < 4 ? '<span>Step ' + x.step + ': ' + STEP_NAMES[x.step - 1] + '</span>' : '') + '</div>' +
       (sum && sum.pillars ? pillarsHtml(sum.pillars) : '<div class="bs-pillars bs-none">Not analysed yet. ' + (PG('compare') ? 'Open it, or use Analyse every deck on Compare.' : 'Open it to see its numbers.') + '</div>') +
-      asmTileHtml(x.id) +
+      (x.old ? '' : asmTileHtml(x.id)) +
       '<div class="bs-dtile-foot" data-prog="' + x.id + '">' + foot + '</div>' +
     '</div></article>';
 }
@@ -4513,8 +4556,11 @@ function drawDecks(){
   var f = FEED.data, remote = f && (SHOW_REMOTE || !rows.length) ? f.decks.filter(function(d){ return !rows.some(function(r){ return r.mox && r.mox.id === d.id; }); }) : [];
   // Hidden decks (Tom, 2026-10-27: "the 4 decks I actually open in BS, and the 2 new ones I made today"): kept, shown only
   // while Hidden decks is pressed. A deck is hidden or shown from its ⋯ menu.
-  var hidN = rows.filter(function(r){ return r.hid; }).length, showHid = lsGet('brew.showhid') === '1';
-  var vis = showHid ? rows : rows.filter(function(r){ return !r.hid; });
+  // Originals show only while Originals is pressed, on their own.
+  var olds = rows.filter(function(r){ return r.old; }), live = rows.filter(function(r){ return !r.old; }), showOld = olds.length > 0 && SHOW_OLD;
+  var hidN = live.filter(function(r){ return r.hid; }).length, showHid = lsGet('brew.showhid') === '1';
+  var vis = showOld ? olds : showHid ? live : live.filter(function(r){ return !r.hid; });
+  if(showOld){ remote = []; hidN = 0; }
   var items = vis.map(function(r){ return { k:deckTitle(r), h:deckTile(r), at:r.at || 0, br:r.bracket || 0, ci:ciKey(r.ci) }; })
     .concat(remote.map(function(d){ return { k:d.name, h:remoteTile(d), at:Date.parse(d.updated) || 0, br:d.bracket || 0, ci:ciKey(d.ci) }; }));
   var srt = dkSort(), quiet = moxQuiet(), notes = vis.reduce(function(s, r){ return s + moxNotes(r); }, 0);
@@ -4523,17 +4569,18 @@ function drawDecks(){
     var d = srt === 'at' ? b.at - a.at : srt === 'br' ? (a.br || 9) - (b.br || 9) : srt === 'ci' ? (a.ci < b.ci ? -1 : a.ci > b.ci ? 1 : 0) : 0;
     return d || a.k.localeCompare(b.k, undefined, { numeric:true, sensitivity:'base' });
   });
-  var sub = vis.length ? vis.length + ' deck' + (vis.length > 1 ? 's' : '') + (PC.on ? ' on this PC' : ' on this device') + (remote.length ? ', ' + remote.length + ' more on Moxfield' : '') + (hidN && !showHid ? ', ' + hidN + ' hidden' : '') + '. Open a deck to see it.'
+  var sub = showOld ? olds.length + ' original' + (olds.length > 1 ? 's' : '') + ', locked as they were before a bracket update.' : vis.length ? vis.length + ' deck' + (vis.length > 1 ? 's' : '') + (PC.on ? ' on this PC' : ' on this device') + (remote.length ? ', ' + remote.length + ' more on Moxfield' : '') + (hidN && !showHid ? ', ' + hidN + ' hidden' : '') + '. Open a deck to see it.'
     : remote.length ? remote.length + ' deck' + (remote.length > 1 ? 's' : '') + ' on Moxfield. Open one to bring it in.' : 'Import a deck from a list or a Moxfield link, or start a new one from a commander.';
-  var h = '<div class="bs-pagehead"><div><h1 class="bs-title">Your decks</h1><p class="bs-sub">' + sub + '</p></div><div class="bs-acts">' +
+  var h = '<div class="bs-pagehead"><div><h1 class="bs-title">' + (showOld ? 'Originals' : 'Your decks') + '</h1><p class="bs-sub">' + sub + '</p></div><div class="bs-acts">' +
     '<button class="bs-btn" type="button" id="dkRefresh"' + (FEED.busy || IMPORT.busy ? ' disabled' : '') + '>' + (FEED.busy ? '<span class="bs-spin"></span>Checking Moxfield' : ico('refresh', 'bs-i16') + 'Refresh from Moxfield') + '</button>' +
     (PG('compare') ? '<a class="bs-btn" href="#compare">Compare</a>' : '') + importBtnHtml() +
     '<button class="bs-btn" type="button" id="dkNew">' + ico('plus', 'bs-i16') + 'New deck</button></div></div>';
   if(rows.length) h += findHtml();
-  if(items.length > 1 || quiet || notes || hidN) h += '<div class="bs-dkbar">' +
+  if(items.length > 1 || quiet || notes || hidN || olds.length) h += '<div class="bs-dkbar">' +
     (items.length > 1 ? '<span class="bs-label">Sort</span><div class="bs-seg" role="group" aria-label="Sort decks">' + DK_SORTS.map(function(s){ var on = srt === s[0]; return '<button type="button" data-dksort="' + s[0] + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + s[1] + '</button>'; }).join('') + '</div>' : '') +
     (quiet || notes ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-moxquiet aria-pressed="' + quiet + '">' + (quiet ? 'Show Moxfield notes' + (notes ? ' <span class="bs-num">(' + notes + ')</span>' : '') : 'Hide Moxfield notes') + '</button>' : '') +
     (hidN ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-showhid aria-pressed="' + showHid + '">' + (showHid ? 'Hide the hidden decks' : 'Hidden decks <span class="bs-num">(' + hidN + ')</span>') + '</button>' : '') +
+    (olds.length ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-showold aria-pressed="' + showOld + '">' + (showOld ? 'Back to your decks' : 'Originals <span class="bs-num">(' + olds.length + ')</span>') + '</button>' : '') +
     '</div>';
   if(FEED.tried && !f && !quiet) h += '<div class="bs-callout bs-warn" style="margin-bottom:var(--s5)">' + ico('warn') + '<div class="sh-err"><p><b>' + (/no deck list/.test(FEED.err) ? 'No Moxfield decks for this name yet.' : 'Could not reach Moxfield.') + '</b> Showing the decks already on this device. ' + esc(FEED.err) + '.</p><button class="bs-btn bs-sm" type="button" id="dkRetry">Try again</button></div></div>';
   if(!items.length && FEED.tried && !FEED.busy){
@@ -4563,7 +4610,7 @@ function findHtml(){
 function findResults(){
   var q = FIND.q.trim().toLowerCase(); if(q.length < 2) return '';
   var cards = {};
-  shelf().forEach(function(r){
+  liveShelf().forEach(function(r){
     if(!r.cmd) return; var d = deckOf(r.id); if(!d) return;
     var got = d.got || {}, put = function(n, where){
       if(!n || String(n).toLowerCase().indexOf(q) < 0) return;
@@ -4592,6 +4639,7 @@ function onDecksClick(e){
   var t = e.target;
   var so = t.closest('[data-dksort]'); if(so){ lsSet('brew.dksort', so.getAttribute('data-dksort')); drawDecks(); return; }
   if(t.closest('[data-moxquiet]')){ lsSet('brew.moxquiet', moxQuiet() ? '0' : '1'); drawDecks(); return; }
+  if(t.closest('[data-showold]')){ SHOW_OLD = !SHOW_OLD; drawDecks(); return; }
   if(t.closest('[data-showhid]')){ lsSet('brew.showhid', lsGet('brew.showhid') === '1' ? '0' : '1'); drawDecks(); return; }
   var mn = t.closest('[data-menu]'); if(mn){ deckMenu(mn, mn.getAttribute('data-menu')); return; }
   var im = t.closest('[data-import]'); if(im){ openFromMox(im.getAttribute('data-import')); return; }
@@ -4611,7 +4659,7 @@ function progressTo(key){
    beside the Jin-Gitaxias deck he built here, and his categories stayed in the first). */
 function deckOf(id){ try{ return JSON.parse(lsGet('forge.deck.' + id) || 'null'); }catch(e){ return null; } }
 function sameCmdUnlinked(cmdName){
-  return shelf().filter(function(r){ if(r.mox) return false; var d = deckOf(r.id); return d && d.cmd && (sameName(d.cmd.n, cmdName) || sameName(cmdName, d.cmd.n)); });
+  return liveShelf().filter(function(r){ if(r.mox) return false; var d = deckOf(r.id); return d && d.cmd && (sameName(d.cmd.n, cmdName) || sameName(cmdName, d.cmd.n)); });
 }
 function askLinkOrNew(fd, row){
   return new Promise(function(res){
@@ -4676,7 +4724,7 @@ function deckMenu(btn, id, at){
     var fd = feedDeck(row.mox.id);
     if(fd) items.push({ label:'Bring in the Moxfield version', icon:'refresh', note:newerOnMox(row) ? 'Moxfield has a newer one' : 'Same as the last one brought in', fn:function(){ refreshRow(row, fd); } });
   }
-  items.push({ label:row.hid ? 'Show on Your decks' : 'Hide from Your decks', icon:'side', note:row.hid ? '' : 'Kept here; Hidden decks shows it', fn:function(){ hideDeck(id, !row.hid); } });
+  if(!row.old) items.push({ label:row.hid ? 'Show on Your decks' : 'Hide from Your decks', icon:'side', note:row.hid ? '' : 'Kept here; Hidden decks shows it', fn:function(){ hideDeck(id, !row.hid); } });
   items.push({ label:'Delete from Brewing Station', icon:'trash', kind:'bad', note:row.mox && !goneFromMox(row.mox.id) ? 'Moxfield keeps its copy' : 'You can undo for a few seconds', fn:function(){ deleteDeck(id); } });
   bsMenu(btn, deckTitle(row), items, at);
 }
@@ -4705,7 +4753,7 @@ async function deleteDeck(id){
   stopAnalyse();   // the analysis would save a deck it has open back onto the shelf
   var raw = lsGet('forge.deck.' + id), list = shelf(), at = list.map(function(r){ return r.id; }).indexOf(id);
   lsDel('forge.deck.' + id); putShelf(list.filter(function(r){ return r.id !== id; }));
-  if(id === CUR){ var rest = shelf(); CUR = rest.length ? rest[0].id : newId(); lsSet('forge.cur', CUR); S = loadId(CUR) || fresh(); resetDeckGlobals(); }
+  if(id === CUR){ var rest = liveShelf(); CUR = rest.length ? rest[0].id : newId(); lsSet('forge.cur', CUR); S = loadId(CUR) || fresh(); resetDeckGlobals(); }
   render();
   toast('<b>' + esc(deckTitle(row)) + '</b> deleted.', { undo:function(){
     if(raw) lsSet('forge.deck.' + id, raw);
@@ -5497,7 +5545,7 @@ function cvRows(){
   var d = CV.d; if(!d) return [];
   if(CV.rows && CV.rowsAt === d) return CV.rows;
   var by = {}, inDeck = {};
-  shelf().forEach(function(r){ var x = r.cmd && deckOf(r.id); if(!x) return;
+  liveShelf().forEach(function(r){ var x = r.cmd && deckOf(r.id); if(!x) return;
     var seen = {};
     [x.cmd, x.partner].concat(x.deck || []).forEach(function(c){ if(!c || !c.n) return; var k = moxKey(c.n); if(seen[k]) return; seen[k] = 1; inDeck[k] = (inDeck[k] || 0) + 1; }); });
   (d.prints || []).forEach(function(p){
@@ -6286,6 +6334,7 @@ function catAutoOld(){
   try{ return JSON.parse(t) || []; }catch(e){ return []; }
 }
 function catAutoSort(){
+  if(S.old) return;   // an original keeps its categories as they were
   var C = cats(); if(C.auto !== 0) return;
   if(catAutoOld().indexOf(CUR) >= 0){ C.auto = 1; save({ quiet:true }); return; }
   if(!S.pool || !S.deck.length) return;
@@ -6320,7 +6369,7 @@ document.addEventListener('pointerdown', function(e){ if(!e.target.closest) retu
    to No category by hand here stays there (C.noCopy). */
 var CATPICK = { key:'', of:null };
 function catPicks(){
-  var rows = shelf().filter(function(r){ return r.id !== CUR; }).sort(function(a, b){ return (b.at || 0) - (a.at || 0); });
+  var rows = liveShelf().filter(function(r){ return r.id !== CUR; }).sort(function(a, b){ return (b.at || 0) - (a.at || 0); });
   var key = rows.map(function(r){ return r.id + ':' + (r.rev || r.at || 0); }).join('|');
   if(CATPICK.key === key && CATPICK.of) return CATPICK.of;
   var of = {};
@@ -6335,7 +6384,7 @@ function catPicks(){
   CATPICK = { key:key, of:of };
   return of;
 }
-function catCopy(){
+function catCopy(){ if(S.old) return;
   if(!S.deck || !S.deck.length) return;
   var C = cats(), picks = null, done = [], snap = null;
   C.noCopy = C.noCopy || {};
@@ -6403,7 +6452,7 @@ function catFromMox(tags){
 // How many decks here use each category name (by catWords), this deck as it is now.
 function catDecks(){
   var n = {};
-  shelf().forEach(function(r){ var d = r.id === CUR ? S : deckOf(r.id), seen = {};
+  liveShelf().forEach(function(r){ var d = r.id === CUR ? S : deckOf(r.id), seen = {};
     ((d && d.cats && d.cats.list) || []).forEach(function(t){ var k = catWords(t); if(!seen[k]){ seen[k] = 1; n[k] = (n[k] || 0) + 1; } }); });
   return n;
 }
@@ -7042,7 +7091,7 @@ function drawDeckPage(){
   // Hidden since every deck shares the baseline (Tom, 2026-11-03); catsFrom stays.
   var CATS_FROM = false;
   if(CATS_FROM && !cats().list.length){
-    var cfrom = shelf().filter(function(r){ if(r.id === CUR) return false; var d = deckOf(r.id); return d && d.cmd && sameName(d.cmd.n, S.cmd.n) && d.cats && d.cats.list && d.cats.list.length; })[0];
+    var cfrom = liveShelf().filter(function(r){ if(r.id === CUR) return false; var d = deckOf(r.id); return d && d.cmd && sameName(d.cmd.n, S.cmd.n) && d.cats && d.cats.list && d.cats.list.length; })[0];
     if(cfrom){ var cd = deckOf(cfrom.id);
       h += '<div class="bs-callout">' + ico('info') + '<div class="sh-err"><p><b>Your other ' + esc(shortName(S.cmd.n)) + ' deck</b> (' + esc(deckTitle(cfrom)) + ') has ' + cd.cats.list.length + ' categories. This one has none.</p>' +
         '<button class="bs-btn bs-sm bs-primary" type="button" data-catsfrom="' + esc(cfrom.id) + '">Bring my categories here</button></div></div>'; }
@@ -7386,10 +7435,10 @@ function drawDeckSide(){
   if(S.mox){ var ys = moxSyncState(); if(ys && (ys.state === 'waiting' || ys.state === 'working') && !MSY.poll) moxPoll(); else moxAutoSoon(); }
   var st = deckStats(), php = st.usd != null ? phpOf(st.usd) : '';
   if(st.usd != null && !php && window.ENGINE) ENGINE.rate().then(function(r){ if(r && $('deckSide')) drawDeckSide(); });
-  var gcs = S.deck.filter(function(d){ return d.gc; }).length, lim = gcLimit();
+  var gcL = gcsIn(), gcs = gcL.length, lim = gcLimit(), fastOver = gcL.filter(function(n){ return isFastGC({ n:n }); }).length - fastLimit();
   var h = '<div class="bs-stats" style="--stat-min:132px">' +
     '<div class="bs-stat"><span class="bs-stat-k">Average mana</span><span class="bs-stat-v">' + st.avg.toFixed(2) + '</span><span class="bs-stat-n">' + st.spells + ' spells, lands left out</span></div>' +
-    '<div class="bs-stat"><span class="bs-stat-k">Game Changers</span><span class="bs-stat-v">' + gcs + '<small>/ ' + (lim === Infinity ? 'any' : lim) + '</small></span><span class="bs-stat-n">' + (gcs > lim ? '<span class="bs-badge bs-warn">' + (gcs - lim) + ' over the bracket ' + (S.bracket || 3) + ' limit</span>' : 'bracket ' + (S.bracket || 3) + ' limit') + '</span></div>' +
+    '<div class="bs-stat"><span class="bs-stat-k">Game Changers</span><span class="bs-stat-v">' + gcs + '<small>/ ' + (lim === Infinity ? 'any' : lim) + '</small></span><span class="bs-stat-n">' + (gcs > lim ? '<span class="bs-badge bs-warn">' + (gcs - lim) + ' over the limit</span>' : fastOver > 0 ? '<span class="bs-badge bs-warn">' + fastOver + ' fast mana too many</span>' : 'bracket ' + (S.bracket || 3) + ' limit') + '</span></div>' +
     '</div>';
   var max = Math.max.apply(null, st.curve) || 1;
   h += '<section class="bs-panel"><div class="bs-panel-head"><h3 class="bs-panel-title">Mana curve</h3><span class="bs-count" style="margin-left:auto">' + st.spells + ' spells</span></div>' +
@@ -7450,6 +7499,7 @@ function moxMatch(){
   return same.filter(function(d){ return !rowForMox(d.id); })[0] || same.filter(function(d){ var r = rowForMox(d.id); return r && r.id !== CUR; })[0] || null;
 }
 async function linkMox(id){
+  if(S.old){ toast(OLD_MSG); return; }
   var v = id ? 'moxfield.com/decks/' + id : await askText({ title:'Link to a Moxfield deck', label:'The deck\'s address on Moxfield', value:'', yes:'Link' });
   if(!v) return;
   var L = parseDeckLink(v);
@@ -7705,6 +7755,7 @@ function moxSyncHtml(D){
   return h;
 }
 function moxPanelHtml(){
+  if(S.old) return '';   // an original never goes to Moxfield
   if(!S.mox){
     var fr = S.from && S.from.url ? S.from : null;
     return '<section class="bs-panel"><div class="bs-panel-head"><h3 class="bs-panel-title">Moxfield</h3></div>' +
@@ -7967,7 +8018,7 @@ function csReadonlyHtml(c){
   if(rawGC(c)) lines += '<div class="bs-line"><span>Game Changer</span><span class="bs-badge bs-bad">Yes</span></div>';
   if(unreleased(c)) lines += '<div class="bs-line"><span>Release</span><span class="bs-badge bs-warn">Out ' + esc(relDate(c)) + '</span></div>';
   else if(c.legal && c.legal !== 'legal') lines += '<div class="bs-line"><span>Commander</span><span class="bs-badge bs-bad">Not legal</span></div>';
-  var k = moxKey(c.n), decks = shelf().filter(function(r){ return r.cmd && ((r.sum && r.sum.names) || []).concat([r.cmd, r.partner || '']).some(function(x){ return moxKey(x) === k; }); });
+  var k = moxKey(c.n), decks = liveShelf().filter(function(r){ return r.cmd && ((r.sum && r.sum.names) || []).concat([r.cmd, r.partner || '']).some(function(x){ return moxKey(x) === k; }); });
   var h = '<div class="bs-lines">' + lines + '</div>';
   h += '<div><p class="bs-label" style="margin:0 0 var(--s2)">In your decks</p>' + (decks.length ? '<div class="bs-chips">' + decks.map(function(r){
     return '<a class="bs-chip" data-nolink href="#d=' + esc(r.id) + '&amp;p=deck">' + esc(deckTitle(r)) + '</a>'; }).join('') + '</div>' : '<p class="bs-soft" style="margin:0">None of your analysed decks run it.</p>') + '</div>';
@@ -8232,7 +8283,7 @@ function comboName(o, self){
 // The deck's numbers now: jobs (each card once, under its job, as on Analysis), the average mana
 // value of the spells (lands left out, as on Analysis), Game Changers.
 function swmBase(){
-  var jobs = {}, mvS = 0, mvN = 0, gcs = 0, m = {};
+  var jobs = {}, mvS = 0, mvN = 0, gcs = gcsIn([]).length, m = {};
   (S.pool || []).forEach(function(c){ if(!m[c.n]) m[c.n] = c; });
   S.deck.forEach(function(d){
     jobs[d.role] = (jobs[d.role] || 0) + 1; if(d.gc) gcs++;
