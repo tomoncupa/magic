@@ -859,6 +859,63 @@ function lockSig(x){
   var nm = function(l){ return (l || []).map(function(d){ return d.n + '*' + (d.q || 1); }).sort(); }, b = x.boards || {};
   return JSON.stringify([x.cmd ? x.cmd.n : '', x.partner ? x.partner.n : '', x.companion || '', x.bracket || 0, nm(x.deck), nm(b.side), nm(b.maybe)]);
 }
+/* Bracket versions (Tom, 2026-12-26: "a B3/B4 mode in Brewing station for the dual bracketed modes"): one deck kept as two
+   lists. Both are decks of their own joined by S.pair / row.pair (one id for the two), so each keeps its list, bracket and
+   analysis. The name, the Assembled ticks and what is on order are one thing for both: it is one box of cards. Your decks
+   shows one tile, the version last open (brew.ver.<pair>); B3 and B4 on the tile and in the deck's head switch. */
+function versOf(id, list){
+  list = list || shelf(); var me = list.filter(function(r){ return r.id === id; })[0];
+  if(!me || !me.pair || me.old) return [];
+  var v = list.filter(function(r){ return r.pair === me.pair && !r.old; });
+  return v.length > 1 ? v.sort(function(a, b){ return a.bracket - b.bracket; }) : [];
+}
+function deckLabel(r){ return deckTitle(r) + (versOf(r.id).length ? ' B' + r.bracket : ''); }
+function onePerPair(rows){
+  var n = {}; rows.forEach(function(r){ if(r.pair) (n[r.pair] = n[r.pair] || []).push(r); });
+  return rows.filter(function(r){ var g = r.pair && n[r.pair]; if(!g || g.length < 2) return true;
+    var want = lsGet('brew.ver.' + r.pair); return (g.filter(function(x){ return x.id === want; })[0] || g[0]) === r; });
+}
+var PAIR_KEYS = ['name', 'got', 'gotN', 'order'];
+// What changed here and is shared goes to the other version too. list: the shelf save() is about to write.
+function pairPush(list){
+  var was = loadId(CUR), v = versOf(CUR, list); if(!was || !v.length) return;
+  var ch = PAIR_KEYS.filter(function(k){ return JSON.stringify(was[k] || 0) !== JSON.stringify(S[k] || 0); }); if(!ch.length) return;
+  v.forEach(function(r){ if(r.id === CUR) return; var d = loadId(r.id); if(!d) return;
+    ch.forEach(function(k){ if(S[k] == null) delete d[k]; else d[k] = S[k]; });
+    d.rev = r.rev = Math.max(+d.rev || 0, +r.rev || 0) + 1; if(ch.indexOf('name') >= 0) r.name = d.name || '';
+    lsSet('forge.deck.' + r.id, JSON.stringify(d)); });
+}
+function verSeg(id, cur){
+  return '<span class="bs-seg bs-ver" role="group" aria-label="Bracket version">' + versOf(id).map(function(r){
+    return '<button type="button" data-ver="' + r.id + '" aria-pressed="' + (r.id === cur) + '" title="Bracket ' + r.bracket + ': ' + BRACKETS[r.bracket].name + '">B' + r.bracket + '</button>'; }).join('') + '</span>';
+}
+function verDiff(a, b){
+  var c = {}, add = function(d, s){ (d.deck || []).forEach(function(x){ c[x.n] = (c[x.n] || 0) + s; }); }; add(a, 1); add(b, -1);
+  var L = function(s){ return Object.keys(c).filter(function(n){ return c[n] * s > 0; }).sort().map(function(n){ var q = Math.abs(c[n]); return { n:n, q:q }; }); };
+  return { a:L(1), b:L(-1) };
+}
+function verOther(){ return versOf(CUR).filter(function(r){ return r.id !== CUR; })[0] || null; }
+function diffN(l){ return l.reduce(function(s, x){ return s + x.q; }, 0); }
+function showVerDiff(){
+  var o = verOther(), d = o && loadId(o.id); if(!d) return;
+  var D = verDiff(S, d), col = function(t, l){ return '<div><p class="bs-label">' + t + '</p>' + (l.length ? '<ul class="bs-verlist">' + l.map(function(x){ return '<li><button type="button" class="bs-link" data-card="' + esc(x.n) + '">' + esc(x.n) + '</button>' + (x.q > 1 ? ' x' + x.q : '') + '</li>'; }).join('') + '</ul>' : '<p class="bs-soft">Nothing</p>') + '</div>'; };
+  bsSheet({ title:'B' + S.bracket + ' and B' + o.bracket, size:'center', body:'<div class="bs-vercols">' + col('Only in B' + S.bracket, D.a) + col('Only in B' + o.bracket, D.b) + '</div>', actions:[{ label:'Close', kind:'quiet' }] });
+}
+// A second version of a deck at another bracket. It starts with the same cards, then the two lists change apart.
+function addVersion(id, n){
+  if(id === CUR) save({ quiet:true });
+  var list = shelf(), row = list.filter(function(r){ return r.id === id; })[0], d = loadId(id); if(!row || !d || row.old || versOf(id).length) return;
+  var pid = row.pair || 'p' + newId(), nid = newId(), c = JSON.parse(JSON.stringify(d)), r2 = JSON.parse(JSON.stringify(row));
+  ['mox', 'from', 'prints', 'printsAt', 'printsRead', 'sum', 'plan', 'claude', 'check', 'lastCheck', 'ask'].forEach(function(k){ delete c[k]; delete r2[k]; }); delete r2.chg;
+  c.src = r2.src = d.mox ? '' : d.src || ''; c.page = 'deck'; c.bracket = r2.bracket = n; c.pair = r2.pair = pid; c.pool = c.side = null; c.quotaRedo = true; c.rev = r2.rev = 1; r2.id = nid; r2.at = Date.now();
+  if(!lsSet('forge.deck.' + nid, JSON.stringify(c))){ toast('<b>Could not save.</b> This browser\'s storage is full.', { kind:'bad' }); return; }
+  d.pair = row.pair = pid; d.rev = row.rev = Math.max(+d.rev || 0, +row.rev || 0) + 1; lsSet('forge.deck.' + id, JSON.stringify(d));
+  if(id === CUR){ S.pair = pid; S.rev = d.rev; }
+  list.unshift(r2); putShelf(list); navDeck(nid, 'deck');
+  toast('Bracket ' + n + ' version made. It starts with the same cards.', { undo:function(){
+    stopAnalyse(); if(CUR === nid){ CUR = id; lsSet('forge.cur', id); S = loadId(id) || fresh(); resetDeckGlobals(); }   // or the open copy saves itself back
+    lsDel('forge.deck.' + nid); markGone(nid, true); putShelf(shelf().filter(function(r){ return r.id !== nid; })); lsSet('brew.ver.' + pid, id); navDeck(id, 'deck'); } });
+}
 var OLD_MSG = 'This is an original, so its list stays as it is. Change the working deck instead.';
 function putShelf(list){ lsSet('forge.decks', JSON.stringify(list)); }
 function newId(){ return 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
@@ -911,6 +968,7 @@ function save(opts){
   }
   var stored = old ? +old.rev || 0 : 0;
   if(S.rev != null && stored > S.rev && lsGet('forge.deck.' + CUR)){ var sId = CUR; setTimeout(function(){ if(CUR === sId) takeStoredCopy(); }, 0); return; }
+  if(S.pair) pairPush(list);
   S.rev = Math.max(+S.rev || 0, stored) + 1;
   // The pool and the EDHREC page are big and are rebuilt from the card cache, so they are not stored.
   var copy = Object.assign({}, S, { pool:null, base:null });
@@ -925,6 +983,7 @@ function save(opts){
   else if(S.from && S.from.url) row.from = S.from.url;   // a deck imported from someone else's link
   if(S.sum) row.sum = S.sum;
   if(S.old) row.old = S.old;
+  if(S.pair) row.pair = S.pair;
   if(old && old.hid) row.hid = 1;   // hidden from Your decks stays hidden
   if(opts && opts.quiet && old){ row.at = old.at; list[i] = row; }
   else { if(i >= 0) list.splice(i, 1); list.unshift(row); }
@@ -3775,7 +3834,8 @@ async function importList(X, onStep, opts){
     S.theme = ''; S.themes = []; S.wins = []; S.meta = [];
     if(old){
       // The cards come from Moxfield; his plan, his bracket and Claude's text are his and stay.
-      ['claude', 'guide', 'theme', 'themes', 'themeText', 'wins', 'meta', 'metaText', 'mustText', 'refuseText', 'intentText', 'gcMode', 'gcPick', 'considerAdd', 'cats', 'keep', 'ask', 'plan', 'bench', 'when'].forEach(function(k){
+      ['claude', 'guide', 'theme', 'themes', 'themeText', 'wins', 'meta', 'metaText', 'mustText', 'refuseText', 'intentText', 'gcMode', 'gcPick', 'considerAdd', 'cats', 'keep', 'ask', 'plan', 'bench', 'when',
+        'pair', 'got', 'gotN', 'order', 'temp'].forEach(function(k){
         if(old[k] != null) S[k] = JSON.parse(JSON.stringify(old[k]));
       });
       if(!Array.isArray(S.wins)) S.wins = []; if(!Array.isArray(S.meta)) S.meta = []; if(!Array.isArray(S.themes)) S.themes = [];
@@ -4301,6 +4361,9 @@ function renderHead(){
     return '<a class="bs-dtab' + (on ? ' on" aria-current="page' : '') + '" href="#d=' + CUR + '&amp;p=' + t[0] + '">' + esc(label) +
       (t[0] === 'deck' && chg ? ' <span class="bs-badge bs-gold" title="Changes to make on Moxfield">' + chg + '</span>' : '') + '</a>';
   }).join('');
+  var vo = S.old ? null : verOther(), vd = vo && loadId(vo.id), dn = 0;
+  if(vo){ if(lsGet('brew.ver.' + S.pair) !== CUR) lsSet('brew.ver.' + S.pair, CUR); if(vd){ var D = verDiff(S, vd); dn = Math.max(diffN(D.a), diffN(D.b)); }
+    br = verSeg(CUR, CUR) + '<button class="bs-btn bs-sm bs-verdiff" type="button" id="verDiff">' + (dn ? dn + ' card' + (dn > 1 ? 's differ' : ' differs') : 'Same cards') + '</button>'; }
   $('deckRowIn').innerHTML = (art ? '<img class="bs-deck-art" src="' + esc(art) + '" alt="">' : '<span class="bs-deck-art"></span>') +
     '<div class="bs-deck-id"><button class="bs-deck-name" type="button" id="deckName" title="Rename this deck"><span>' + esc(title) + '</span></button>' +
     '<div class="bs-deck-meta">' + (S.cmd ? '<span class="bs-pips">' + pipHtml(S.ci) + '</span>' : '') + br + '<span class="bs-num">' + n + ' card' + (n === 1 ? '' : 's') + '</span>' + (S.old ? '<span class="bs-badge bs-gold">Original, locked</span>' : '') + '</div></div>' +
@@ -4380,6 +4443,8 @@ $('head').addEventListener('click', function(e){
   if(t.closest('#moxChip')){ toast(esc($('moxChip').title || 'Moxfield')); return; }
   if(t.closest('#deckName')){ startRename(); return; }
   var bp = t.closest('#brPick'); if(bp){ bracketMenu(bp); return; }
+  var vb = t.closest('[data-ver]'); if(vb){ if(vb.getAttribute('data-ver') !== CUR) navDeck(vb.getAttribute('data-ver'), S.page); return; }
+  if(t.closest('#verDiff')){ showVerDiff(); return; }
 });
 function startRename(){
   var b = $('deckName'); if(!b) return;
@@ -4396,13 +4461,15 @@ function startRename(){
   inp.addEventListener('keydown', function(e){ if(e.key === 'Enter') finish(true); if(e.key === 'Escape'){ e.stopPropagation(); finish(false); } });
   inp.addEventListener('blur', function(){ finish(true); });
 }
+function verNext(b){ return b === 4 ? 3 : 4; }
 function bracketMenu(btn){
   bsMenu(btn, 'Bracket', [1, 2, 3, 4, 5].map(function(n){
     return { label:n + ' ' + BRACKETS[n].name + (S.bracket === n ? ' (now)' : ''), icon:S.bracket === n ? 'check' : 'arrow', fn:function(){ setBracket(n); } };
-  }));
+  }).concat(S.old || verOther() ? [] : [{ label:'Keep both: add a B' + verNext(S.bracket) + ' version', icon:'plus', fn:function(){ addVersion(CUR, verNext(S.bracket)); } }]));
 }
 function setBracket(n){
   if(S.bracket === n) return;
+  var vs = verOther(); if(vs && vs.bracket === n){ navDeck(vs.id, S.page); return; }   // it has that version already
   var was = S.bracket;
   S.bracket = n; S.pool = null; S.side = null; S.quotaRedo = true; fitCache.key = ''; POOLP = null;
   save(); render();
@@ -4449,7 +4516,8 @@ function dkSort(){ var s = lsGet('brew.dksort'); return DK_SORTS.some(function(x
 function moxQuiet(){ return lsGet('brew.moxquiet') === '1'; }
 function moxNotes(x){ return (x.chg ? 1 : 0) + (newerOnMox(x) ? 1 : 0) + (x.mox && goneFromMox(x.mox.id) ? 1 : 0); }
 function hideDeck(id, on){
-  putShelf(shelf().map(function(r){ if(r.id === id){ if(on) r.hid = 1; else delete r.hid; } return r; }));
+  var both = versOf(id).map(function(r){ return r.id; }).concat(id);
+  putShelf(shelf().map(function(r){ if(both.indexOf(r.id) >= 0){ if(on) r.hid = 1; else delete r.hid; } return r; }));
   drawDecks();
   var r0 = shelfRow(id);
   toast('<b>' + esc(r0 ? deckTitle(r0) : 'The deck') + '</b> ' + (on ? 'is hidden.' : 'shows again.'), { undo:function(){ hideDeck(id, !on); } });
@@ -4482,14 +4550,14 @@ function deckTile(x){
   var foot = busy ? progHtml(IMPORT.step) : '<span>Changed ' + ago(x.at) + '</span><span class="bs-grow"></span>' +
     // A Moxfield deck too: brought in while he was halfway through an edit there, it can have 101.
     (x.n !== 100 && x.cmd && (x.mox || x.src || !x.step || x.step >= 4) ? '<span class="bs-badge bs-warn">' + (x.n < 100 ? (100 - x.n) + (100 - x.n === 1 ? ' card short' : ' cards short') : (x.n - 100) + (x.n - 100 === 1 ? ' card too many' : ' cards too many')) + '</span>' : '');
-  return '<article class="bs-dtile' + (x.id === CUR ? ' on' : '') + '">' +
+  return '<article class="bs-dtile' + (x.id === CUR || versOf(x.id).some(function(r){ return r.id === CUR; }) ? ' on' : '') + '">' +
     '<div class="bs-dtile-art' + (x.art ? '' : ' bs-noart') + '">' + (x.art ? '<img src="' + esc(x.art) + '" alt="" loading="lazy">' : ico('deck')) +
       '<div class="bs-dtile-badges">' + tileBadges(x, newer) + '</div>' +
       '<button class="bs-ibtn bs-sm bs-glass bs-dtile-menu" type="button" data-menu="' + x.id + '" aria-label="More for ' + esc(deckTitle(x)) + '">' + ico('more', 'bs-i16') + '</button></div>' +
     '<div class="bs-dtile-body">' +
       '<h3 class="bs-dtile-name"><button class="bs-dtile-open" type="button" data-open="' + x.id + '">' + esc(deckTitle(x)) + '</button></h3>' +
       '<div class="bs-dtile-meta"><span class="bs-pips">' + pipHtml(x.ci || []) + '</span>' +
-        (x.bracket && BRACKETS[x.bracket] ? '<span class="bs-bracket" title="Bracket ' + x.bracket + ': ' + BRACKETS[x.bracket].name + '"><b>' + x.bracket + '</b><span>' + BRACKETS[x.bracket].name + '</span></span>' : '') +
+        (versOf(x.id).length ? verSeg(x.id, x.id) : x.bracket && BRACKETS[x.bracket] ? '<span class="bs-bracket" title="Bracket ' + x.bracket + ': ' + BRACKETS[x.bracket].name + '"><b>' + x.bracket + '</b><span>' + BRACKETS[x.bracket].name + '</span></span>' : '') +
         '<span class="bs-num">' + x.n + ' cards</span>' + (!x.mox && x.step && x.step < 4 ? '<span>Step ' + x.step + ': ' + STEP_NAMES[x.step - 1] + '</span>' : '') + '</div>' +
       (sum && sum.pillars ? pillarsHtml(sum.pillars) : '<div class="bs-pillars bs-none">Not analysed yet. ' + (PG('compare') ? 'Open it, or use Analyse every deck on Compare.' : 'Open it to see its numbers.') + '</div>') +
       (x.old ? '' : asmTileHtml(x.id)) +
@@ -4501,12 +4569,12 @@ function deckTile(x){
    the copies ticked in his other decks held against his collection as there. TILE_GOT: every deck's ticks, read once a draw. */
 var TILE_GOT = null;
 function tileGot(){
-  if(!TILE_GOT){ TILE_GOT = {}; shelf().forEach(function(r){ var d = deckOf(r.id); if(d && d.got) TILE_GOT[r.id] = d.got; }); }
+  if(!TILE_GOT){ TILE_GOT = {}; shelf().forEach(function(r){ var d = deckOf(r.id); if(d && d.got) TILE_GOT[r.pair || r.id] = d.got; }); }
   return TILE_GOT;
 }
 function asmOf(id, d){
   var G = tileGot(), ticks = {};
-  Object.keys(G).forEach(function(o){ if(o === id) return; Object.keys(G[o]).forEach(function(k){ k = k.replace(/^temp:/, ''); ticks[k] = (ticks[k] || 0) + 1; }); });
+  Object.keys(G).forEach(function(o){ if(o === (d.pair || id)) return; Object.keys(G[o]).forEach(function(k){ k = k.replace(/^temp:/, ''); ticks[k] = (ticks[k] || 0) + 1; }); });
   var got = d.got || {}, gotN = d.gotN || {}, ord = d.order || {}, a = { g:0, t:0, o:0, tp:0 }, q = {};
   var have = function(k, n){ return got[k] ? n : Math.min(+gotN[k] || 0, n); };
   [d.cmd, d.partner].filter(Boolean).forEach(function(c){ a.t++; a.g += have(moxKey(c.n), 1); });
@@ -4559,7 +4627,7 @@ function drawDecks(){
   // Hidden decks (Tom, 2026-10-27: "the 4 decks I actually open in BS, and the 2 new ones I made today"): kept, shown only
   // while Hidden decks is pressed. A deck is hidden or shown from its ⋯ menu.
   // Originals show only while Originals is pressed, on their own.
-  var olds = rows.filter(function(r){ return r.old; }), live = rows.filter(function(r){ return !r.old; }), showOld = olds.length > 0 && SHOW_OLD;
+  var olds = rows.filter(function(r){ return r.old; }), live = onePerPair(rows.filter(function(r){ return !r.old; })), showOld = olds.length > 0 && SHOW_OLD;
   var hidN = live.filter(function(r){ return r.hid; }).length, showHid = lsGet('brew.showhid') === '1';
   var vis = showOld ? olds : showHid ? live : live.filter(function(r){ return !r.hid; });
   if(showOld){ remote = []; hidN = 0; }
@@ -4617,7 +4685,9 @@ function findResults(){
     var got = d.got || {}, put = function(n, where){
       if(!n || String(n).toLowerCase().indexOf(q) < 0) return;
       var k = moxKey(n), c = cards[k] || (cards[k] = { n:n, decks:[] });
-      if(!c.decks.some(function(x){ return x.id === r.id && x.w === where; })) c.decks.push({ id:r.id, t:deckTitle(r), w:where, got:!!got[k], hid:!!r.hid });
+      // In both bracket versions: one chip, since it is one card in one box.
+      var two = r.pair && c.decks.filter(function(x){ return x.pair === r.pair && x.w === where; })[0]; if(two){ two.t = deckTitle(r); return; }
+      if(!c.decks.some(function(x){ return x.id === r.id && x.w === where; })) c.decks.push({ id:r.id, pair:r.pair, t:deckLabel(r), w:where, got:!!got[k], hid:!!r.hid });
     };
     [d.cmd, d.partner].forEach(function(c){ if(c) put(c.n, 'Commander'); });
     (d.deck || []).forEach(function(x){ if(!x.basic) put(x.n, ''); });
@@ -4643,6 +4713,7 @@ function onDecksClick(e){
   if(t.closest('[data-moxquiet]')){ lsSet('brew.moxquiet', moxQuiet() ? '0' : '1'); drawDecks(); return; }
   if(t.closest('[data-showold]')){ SHOW_OLD = !SHOW_OLD; drawDecks(); return; }
   if(t.closest('[data-showhid]')){ lsSet('brew.showhid', lsGet('brew.showhid') === '1' ? '0' : '1'); drawDecks(); return; }
+  var vb = t.closest('[data-ver]'); if(vb){ var vr = shelfRow(vb.getAttribute('data-ver')); if(vr){ lsSet('brew.ver.' + vr.pair, vr.id); drawDecks(); var vn = main.querySelector('[data-ver="' + vr.id + '"]'); if(vn) vn.focus({ preventScroll:true }); } return; }
   var mn = t.closest('[data-menu]'); if(mn){ deckMenu(mn, mn.getAttribute('data-menu')); return; }
   var im = t.closest('[data-import]'); if(im){ openFromMox(im.getAttribute('data-import')); return; }
   // A deck brought in (Moxfield, a paste, a link) opens on its Deck tab; a deck he is still building
@@ -4726,8 +4797,10 @@ function deckMenu(btn, id, at){
     var fd = feedDeck(row.mox.id);
     if(fd) items.push({ label:'Bring in the Moxfield version', icon:'refresh', note:newerOnMox(row) ? 'Moxfield has a newer one' : 'Same as the last one brought in', fn:function(){ refreshRow(row, fd); } });
   }
+  var vers = versOf(id);
+  if(!row.old && !vers.length && row.cmd) items.push({ label:'Add a B' + verNext(row.bracket) + ' version', icon:'plus', note:'Starts with the same cards, then changes on its own', fn:function(){ addVersion(id, verNext(row.bracket)); } });
   if(!row.old) items.push({ label:row.hid ? 'Show on Your decks' : 'Hide from Your decks', icon:'side', note:row.hid ? '' : 'Kept here; Hidden decks shows it', fn:function(){ hideDeck(id, !row.hid); } });
-  items.push({ label:'Delete from Brewing Station', icon:'trash', kind:'bad', note:row.mox && !goneFromMox(row.mox.id) ? 'Moxfield keeps its copy' : 'You can undo for a few seconds', fn:function(){ deleteDeck(id); } });
+  items.push({ label:vers.length ? 'Delete the B' + row.bracket + ' version' : 'Delete from Brewing Station', icon:'trash', kind:'bad', note:row.mox && !goneFromMox(row.mox.id) ? 'Moxfield keeps its copy' : 'You can undo for a few seconds', fn:function(){ deleteDeck(id); } });
   bsMenu(btn, deckTitle(row), items, at);
 }
 async function refreshRow(row, fd){
@@ -4745,7 +4818,8 @@ async function renameDeck(id){
   var nm = await askText({ title:'Rename deck', label:'Deck name', value:deckTitle(row), yes:'Save' });
   if(!nm || nm === deckTitle(row)) return;
   if(id === CUR){ S.name = nm; save({ quiet:true }); }
-  else { var st = loadId(id); if(st){ st.name = nm; lsSet('forge.deck.' + id, JSON.stringify(st)); } putShelf(shelf().map(function(d){ if(d.id === id) d.name = nm; return d; })); }
+  else { var st = loadId(id); if(st){ st.name = nm; lsSet('forge.deck.' + id, JSON.stringify(st)); } putShelf(shelf().map(function(d){ if(d.id === id) d.name = nm; return d; }));
+    versOf(id).forEach(function(r){ if(r.id === id) return; if(r.id === CUR){ S.name = nm; save({ quiet:true }); return; } var o = loadId(r.id); if(!o) return; o.name = nm; lsSet('forge.deck.' + r.id, JSON.stringify(o)); putShelf(shelf().map(function(d){ if(d.id === r.id) d.name = nm; return d; })); }); }
   render(); toast('Renamed to <b>' + esc(nm) + '</b>.');
 }
 function markGone(id, on){
@@ -4755,14 +4829,15 @@ function markGone(id, on){
 }
 async function deleteDeck(id){
   var row = shelfRow(id); if(!row) return;
-  var ok = await ask({ title:'Delete deck', q:'Delete <span data-nolink>' + esc(deckTitle(row)) + '</span> from Brewing Station?', note:(row.mox && !goneFromMox(row.mox.id) ? 'Moxfield keeps its own copy. ' : '') + 'You can undo for a few seconds.', yes:'Delete', no:'Keep it', danger:true });
+  var ok = await ask({ title:'Delete deck', q:'Delete <span data-nolink>' + esc(deckLabel(row)) + '</span> from Brewing Station?', note:(row.mox && !goneFromMox(row.mox.id) ? 'Moxfield keeps its own copy. ' : '') + 'You can undo for a few seconds.', yes:'Delete', no:'Keep it', danger:true });
   if(!ok) return;
+  var lab = deckLabel(row);
   stopAnalyse();   // the analysis would save a deck it has open back onto the shelf
   var raw = lsGet('forge.deck.' + id), list = shelf(), at = list.map(function(r){ return r.id; }).indexOf(id);
   lsDel('forge.deck.' + id); markGone(id, true); putShelf(list.filter(function(r){ return r.id !== id; }));
   if(id === CUR){ var rest = liveShelf(); CUR = rest.length ? rest[0].id : newId(); lsSet('forge.cur', CUR); S = loadId(CUR) || fresh(); resetDeckGlobals(); }
   render();
-  toast('<b>' + esc(deckTitle(row)) + '</b> deleted.', { undo:function(){
+  toast('<b>' + esc(lab) + '</b> deleted.', { undo:function(){
     markGone(id, false); if(raw) lsSet('forge.deck.' + id, raw);
     var l = shelf().filter(function(r){ return r.id !== id; }); l.splice(Math.max(0, at), 0, row); putShelf(l); render();
   } });
@@ -5481,8 +5556,8 @@ var ASM = { show:false, away:{} };
    meant to help me see if a card is currently in another deck"). ASM.away: card key -> the other decks it is ticked in,
    read from every other deck on this PC when the Deck tab draws. */
 function gotElsewhere(){
-  var m = {};
-  shelf().forEach(function(r){ if(r.id === CUR) return; var d = deckOf(r.id), g = d && d.got; if(!g) return;
+  var m = {}, did = {};
+  shelf().forEach(function(r){ if(r.id === CUR || (r.pair && (r.pair === S.pair || did[r.pair]))) return; if(r.pair) did[r.pair] = 1; var d = deckOf(r.id), g = d && d.got; if(!g) return;
     // A card standing in as Temporary there is in that box too.
     Object.keys(g).forEach(function(k){ k = k.replace(/^temp:/, ''); (m[k] = m[k] || []).push(deckTitle(r)); }); });
   return m;
@@ -5551,9 +5626,9 @@ function cvLoad(){
 function cvRows(){
   var d = CV.d; if(!d) return [];
   if(CV.rows && CV.rowsAt === d) return CV.rows;
-  var by = {}, inDeck = {};
+  var by = {}, inDeck = {}, both = {};
   liveShelf().forEach(function(r){ var x = r.cmd && deckOf(r.id); if(!x) return;
-    var seen = {};
+    var seen = r.pair ? both[r.pair] = both[r.pair] || {} : {};
     [x.cmd, x.partner].concat(x.deck || []).forEach(function(c){ if(!c || !c.n) return; var k = moxKey(c.n); if(seen[k]) return; seen[k] = 1; inDeck[k] = (inDeck[k] || 0) + 1; }); });
   (d.prints || []).forEach(function(p){
     var c = d.cards[p.id], k = moxKey(c ? c.n : p.n), row = by[k];
@@ -6458,8 +6533,8 @@ function catFromMox(tags){
 }
 // How many decks here use each category name (by catWords), this deck as it is now.
 function catDecks(){
-  var n = {};
-  liveShelf().forEach(function(r){ var d = r.id === CUR ? S : deckOf(r.id), seen = {};
+  var n = {}, both = {};
+  liveShelf().forEach(function(r){ var d = r.id === CUR ? S : deckOf(r.id), seen = r.pair ? both[r.pair] = both[r.pair] || {} : {};
     ((d && d.cats && d.cats.list) || []).forEach(function(t){ var k = catWords(t); if(!seen[k]){ seen[k] = 1; n[k] = (n[k] || 0) + 1; } }); });
   return n;
 }
@@ -8028,7 +8103,7 @@ function csReadonlyHtml(c){
   var k = moxKey(c.n), decks = liveShelf().filter(function(r){ return r.cmd && ((r.sum && r.sum.names) || []).concat([r.cmd, r.partner || '']).some(function(x){ return moxKey(x) === k; }); });
   var h = '<div class="bs-lines">' + lines + '</div>';
   h += '<div><p class="bs-label" style="margin:0 0 var(--s2)">In your decks</p>' + (decks.length ? '<div class="bs-chips">' + decks.map(function(r){
-    return '<a class="bs-chip" data-nolink href="#d=' + esc(r.id) + '&amp;p=deck">' + esc(deckTitle(r)) + '</a>'; }).join('') + '</div>' : '<p class="bs-soft" style="margin:0">None of your analysed decks run it.</p>') + '</div>';
+    return '<a class="bs-chip" data-nolink href="#d=' + esc(r.id) + '&amp;p=deck">' + esc(deckLabel(r)) + '</a>'; }).join('') + '</div>' : '<p class="bs-soft" style="margin:0">None of your analysed decks run it.</p>') + '</div>';
   return h + '<p class="bs-soft" style="margin:0">' + (APP.view === 'deck' && S.cmd ? '' : 'Open a deck to swap it in or out.') + '</p>' + csPriceLine(c);
 }
 function drawCardSheet(){

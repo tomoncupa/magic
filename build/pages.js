@@ -39,7 +39,7 @@ function isBasicName(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mount
 function rolesC(c){ try{ return (c && (c.roles || (c.type != null && typeof rolesOf === 'function' ? rolesOf(c) : null))) || {}; }catch(e){ return {}; } }
 function gcC(c){ try{ return !!c && (typeof isGC === 'function' ? isGC(c) : !!c.gc); }catch(e){ return !!(c && c.gc); } }
 function pipsOf(ci){ return typeof pipHtml === 'function' ? pipHtml(ci || []) : ''; }
-function titleOf(row){ return typeof deckTitle === 'function' ? deckTitle(row) : (row.name || row.cmd || 'Deck'); }
+function titleOf(row){ return typeof deckLabel === 'function' ? deckLabel(row) : (row.name || row.cmd || 'Deck'); }
 function agoOf(t){ return t && typeof ago === 'function' ? ago(t) : ''; }
 // Commander Spellbook's shorthand in plain words ("Infinite creature ETB" -> "creatures entering, over and over").
 function plain(s){

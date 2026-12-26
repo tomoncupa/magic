@@ -87,6 +87,12 @@ button.bs-deck-name{position:relative;overflow:visible}
 button.bs-deck-name > span{display:block;overflow:hidden;text-overflow:ellipsis}
 button.bs-deck-name::after{content:'';position:absolute;left:0;right:0;top:50%;height:var(--tap);transform:translateY(-50%)}
 input[type=text].bs-deck-input{min-height:32px;height:32px;padding:0 6px;margin-left:-4px;font-family:var(--disp);font-weight:600;font-size:var(--t4);background:var(--bg3);border-color:var(--brass-line)}
+.bs-ver button{min-height:32px;min-width:44px;padding:0 var(--s2);font-family:var(--num);font-size:var(--t2)}
+.bs-ver button::after{inset:-6px 0}
+.bs-ver{overflow:visible}
+.bs-vercols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4)}
+.bs-verlist{list-style:none;margin:var(--s2) 0 0;padding:0}.bs-verlist button{min-height:var(--tap);padding:0;border:0;background:none;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.bs-verlist button:hover{color:var(--brass)}
 .bs-deck-meta{display:flex;align-items:center;gap:var(--s3);flex-wrap:wrap;min-width:0;font-size:var(--t2);color:var(--ink3)}
 .bs-dtabs{order:3;flex:1 0 100%;display:flex;margin:0 calc(-1 * var(--gutter));padding:0 var(--gutter);border-top:1px solid var(--line);overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .bs-dtabs::-webkit-scrollbar{display:none}
