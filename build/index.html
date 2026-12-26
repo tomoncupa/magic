@@ -377,7 +377,9 @@ window.addEventListener('pagehide', function(){
   try{
     try{ PC.pend = JSON.parse(localStorage.getItem('brew.pending') || '{}') || {}; }catch(e){ PC.pend = {}; }
     if(Object.keys(PC.pend).length){ ask('POST', pcBody(Object.keys(PC.pend))); PC.pend = {}; pcPendSave(); }
-    var f = ask('GET'), fk = f.keys || {}, local = {}, push = [];
+    var f = ask('GET'), fk = f.keys || {}, local = {}, push = [], gone = {};
+    // Decks deleted for good: this browser's old copy goes too, or it would put them back in the file.
+    rows(fk['forge.gone']).forEach(function(id){ gone[id] = 1; localStorage.removeItem('forge.deck.' + id); });
     for(var i = 0; i < localStorage.length; i++){ var k = localStorage.key(i); if(k && pcKey(k)) local[k] = localStorage.getItem(k); }
     if(!f.exists) push = Object.keys(local);   // first open with the file: this browser's decks go in
     else {
@@ -390,7 +392,7 @@ window.addEventListener('pagehide', function(){
       Object.keys(local).forEach(function(k){ if(!(k in fk) && k !== 'forge.decks') push.push(k); });
       var by = {};
       rows(fk['forge.decks']).forEach(function(r){ by[r.id] = r; });
-      rows(local['forge.decks']).forEach(function(r){ if(!by[r.id] || (+r.rev || 0) > (+by[r.id].rev || 0)) by[r.id] = r; });
+      rows(local['forge.decks']).forEach(function(r){ if(gone[r.id]) return; if(!by[r.id] || (+r.rev || 0) > (+by[r.id].rev || 0)) by[r.id] = r; });
       var list = Object.keys(by).map(function(id){ return by[id]; }).filter(function(r){ return localStorage.getItem('forge.deck.' + r.id) != null; });
       list.sort(function(a, b){ return (b.at || 0) - (a.at || 0); });
       var txt = JSON.stringify(list), had = fk['forge.decks'] != null;
@@ -4746,17 +4748,22 @@ async function renameDeck(id){
   else { var st = loadId(id); if(st){ st.name = nm; lsSet('forge.deck.' + id, JSON.stringify(st)); } putShelf(shelf().map(function(d){ if(d.id === id) d.name = nm; return d; })); }
   render(); toast('Renamed to <b>' + esc(nm) + '</b>.');
 }
+function markGone(id, on){
+  var l = []; try{ l = JSON.parse(lsGet('forge.gone') || '[]'); }catch(e){}
+  l = (Array.isArray(l) ? l : []).filter(function(x){ return x !== id; }); if(on) l.push(id);
+  lsSet('forge.gone', JSON.stringify(l));
+}
 async function deleteDeck(id){
   var row = shelfRow(id); if(!row) return;
   var ok = await ask({ title:'Delete deck', q:'Delete <span data-nolink>' + esc(deckTitle(row)) + '</span> from Brewing Station?', note:(row.mox && !goneFromMox(row.mox.id) ? 'Moxfield keeps its own copy. ' : '') + 'You can undo for a few seconds.', yes:'Delete', no:'Keep it', danger:true });
   if(!ok) return;
   stopAnalyse();   // the analysis would save a deck it has open back onto the shelf
   var raw = lsGet('forge.deck.' + id), list = shelf(), at = list.map(function(r){ return r.id; }).indexOf(id);
-  lsDel('forge.deck.' + id); putShelf(list.filter(function(r){ return r.id !== id; }));
+  lsDel('forge.deck.' + id); markGone(id, true); putShelf(list.filter(function(r){ return r.id !== id; }));
   if(id === CUR){ var rest = liveShelf(); CUR = rest.length ? rest[0].id : newId(); lsSet('forge.cur', CUR); S = loadId(CUR) || fresh(); resetDeckGlobals(); }
   render();
   toast('<b>' + esc(deckTitle(row)) + '</b> deleted.', { undo:function(){
-    if(raw) lsSet('forge.deck.' + id, raw);
+    markGone(id, false); if(raw) lsSet('forge.deck.' + id, raw);
     var l = shelf().filter(function(r){ return r.id !== id; }); l.splice(Math.max(0, at), 0, row); putShelf(l); render();
   } });
 }
