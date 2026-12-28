@@ -4518,7 +4518,59 @@ function drawPage(id){
 var BASIC_CARDS = {};
 // Sort and "hide Moxfield notes" on Your decks (Tom, 2026-10-19). Both are views, kept on this device.
 var SHOW_REMOTE = false, SHOW_OLD = false;   // SHOW_OLD: Your decks shows the originals, this visit only
-var DK_SORTS = [['name', 'Name'], ['at', 'Last changed'], ['br', 'Bracket'], ['ci', 'Colours']];
+// Filters and more sorts (Tom, 2026-12-28: "I want filters and sort options"). Each sort: key, name, its two directions
+// (the first is where it starts), and 1 when that start is high to low. A deck without the value goes last both ways.
+var DK_SORTS = [['name', 'Name', 'A to Z', 'Z to A'], ['at', 'Last changed', 'Newest first', 'Oldest first', 1], ['br', 'Bracket', 'Low to high', 'High to low'],
+  ['ci', 'Colours', 'Fewest first', 'Most first'], ['n', 'Cards', 'Most first', 'Fewest first', 1], ['sc', 'Score', 'Highest first', 'Lowest first', 1],
+  ['as', 'Assembled', 'Most first', 'Least first', 1], ['or', 'To order', 'Most first', 'Fewest first', 1]];
+function dkFlip(){ return lsGet('brew.dkflip') === '1'; }
+function dkSetSort(k, flip){ lsSet('brew.dksort', k); lsSet('brew.dkflip', flip ? '1' : '0'); drawDecks(); }
+/* DKF lasts this visit, like the filters inside a deck: OR inside a row, AND across rows. The number on a choice is how
+   many decks it leaves with the other rows as they are; a choice no deck here has is not offered. */
+var DKF = { br:[], ci:[], n:[], as:[], or:[], mx:[], open:false }, DK_A = null;
+var DKF_ROWS = [['br', 'Bracket', [['1', 'B1'], ['2', 'B2'], ['3', 'B3'], ['4', 'B4'], ['5', 'B5']]],
+  ['ci', 'Colours', [['W', 'White'], ['U', 'Blue'], ['B', 'Black'], ['R', 'Red'], ['G', 'Green'], ['C', 'Colourless']]],
+  ['n', 'Cards', [['ok', '100 cards'], ['short', 'Cards short'], ['over', 'Too many cards']]],
+  ['as', 'Assembled', [['all', 'All of it'], ['part', 'Part of it'], ['none', 'None yet']]],
+  ['or', 'To order', [['yes', 'Cards to order'], ['no', 'Nothing to order']]],
+  ['mx', 'Moxfield', [['link', 'Linked'], ['chg', 'Changes to send'], ['new', 'Newer on Moxfield'], ['no', 'Not linked']]]];
+function dkfN(){ return DKF_ROWS.reduce(function(t, r){ return t + DKF[r[0]].length; }, 0); }
+function dkfClear(){ DKF_ROWS.forEach(function(r){ DKF[r[0]] = []; }); }
+// The Assembled count of one deck, worked out once a draw.
+function asmAt(id){
+  if(DK_A && id in DK_A) return DK_A[id];
+  var d = deckOf(id), a = d && d.cmd && (d.deck || []).length ? asmOf(id, d) : null;
+  if(DK_A) DK_A[id] = a; return a;
+}
+function dkFacts(x){
+  var a = x.old ? null : asmAt(x.id), p = x.sum && x.sum.pillars, ci = x.ci || [];
+  return { x:x, a:a, sc:p && p.sv >= 2 && typeof p.o === 'number' ? p.o : null,
+    v:{ br:x.bracket ? [String(x.bracket)] : [], ci:ci.length ? ci : ['C'], n:[x.n === 100 ? 'ok' : x.n < 100 ? 'short' : 'over'],
+      as:!a ? [] : [a.t && a.g >= a.t && !a.o ? 'all' : a.g ? 'part' : 'none'], or:!a ? [] : [a.o ? 'yes' : 'no'],
+      mx:x.old ? [] : x.mox ? ['link'].concat(x.chg ? ['chg'] : [], newerOnMox(x) ? ['new'] : []) : ['no'] } };
+}
+function dkfMatch(f, skip){
+  return DKF_ROWS.every(function(r){ var k = r[0], w = DKF[k]; return k === skip || !w.length || w.some(function(v){ return f.v[k].indexOf(v) >= 0; }); });
+}
+function dkfPanel(F){
+  return '<div class="bs-flt-panel bs-dkf">' + DKF_ROWS.map(function(r){
+    var k = r[0], left = F.filter(function(f){ return dkfMatch(f, k); });
+    var opts = r[2].filter(function(o){ return DKF[k].indexOf(o[0]) >= 0 || F.some(function(f){ return f.v[k].indexOf(o[0]) >= 0; }); }); if(!opts.length) return '';
+    return '<div class="bs-flt-row"><span class="bs-label">' + r[1] + '</span><div class="bs-chips" role="group" aria-label="' + r[1] + '">' + opts.map(function(o){
+      var on = DKF[k].indexOf(o[0]) >= 0;
+      return '<button class="bs-chip' + (on ? ' on' : '') + '" type="button" aria-pressed="' + on + '" data-dkf="' + k + ':' + o[0] + '">' + o[1] +
+        ' <span class="bs-chip-n">' + left.filter(function(f){ return f.v[k].indexOf(o[0]) >= 0; }).length + '</span></button>'; }).join('') + '</div></div>'; }).join('') + '</div>';
+}
+function dkfClick(t){
+  var b = t.closest('[data-dkf]'); if(!b) return false;
+  var v = b.getAttribute('data-dkf');
+  if(v === 'open') DKF.open = !DKF.open;
+  else if(v === 'clear') dkfClear();
+  else { var kv = v.split(':'), l = DKF[kv[0]], i = l.indexOf(kv[1]); if(i >= 0) l.splice(i, 1); else l.push(kv[1]); }
+  drawDecks();
+  var el = main.querySelector('[data-dkf="' + v + '"]') || main.querySelector('[data-dkf=open]'); if(el) el.focus({ preventScroll:true });
+  return true;
+}
 function dkSort(){ var s = lsGet('brew.dksort'); return DK_SORTS.some(function(x){ return x[0] === s; }) ? s : 'name'; }
 function dkList(){ return lsGet('brew.dkview') === 'list'; }
 function moxQuiet(){ return lsGet('brew.moxquiet') === '1'; }
@@ -4595,8 +4647,8 @@ function asmOf(id, d){
   return a;
 }
 function asmTileHtml(id){
-  var d = deckOf(id); if(!d || !d.cmd || !(d.deck || []).length) return '';
-  var a = asmOf(id, d), v = a.t ? Math.round(a.g / a.t * 100) / 10 : 0;
+  var a = asmAt(id); if(!a) return '';
+  var v = a.t ? Math.round(a.g / a.t * 100) / 10 : 0;
   return '<div class="bs-dtile-asm"><div class="bs-pl"><span class="bs-pl-k">Assembled</span><span class="bs-pl-v">' + a.g + ' of ' + a.t + '</span>' +
     '<span class="bs-meter bs-sm" style="--v:' + v + '" role="meter" aria-valuemin="0" aria-valuemax="' + a.t + '" aria-valuenow="' + a.g + '" aria-label="Assembled ' + a.g + ' of ' + a.t + '"></span></div>' +
     (a.o || a.tp ? '<p class="bs-dtile-asmo">' + (a.o ? '<span class="bs-warnn">' + a.o + ' to order</span>' : '') + (a.tp ? '<span class="bs-warnn">' + a.tp + ' temporary</span>' : '') + '</p>' : '') + '</div>';
@@ -4605,12 +4657,17 @@ function asmTileHtml(id){
    as its tile in columns. The whole row opens the deck; the bracket tag, Copy deck and the menu sit above it. */
 function lcol(k, cls, h){ return '<span class="bs-dl-c ' + cls + '" role="cell"' + (h ? ' data-k="' + k + '"' : '') + '>' + h + '</span>'; }
 function deckListHead(old){
-  return '<div class="bs-dl-head" role="row">' + ['Deck', 'Colours', 'Bracket', 'Cards', 'Score', old ? '' : 'Assembled', old ? '' : 'To order', 'Changed', ''].map(function(t){
-    return '<span role="columnheader">' + (t || '<span class="bs-sr">Actions</span>') + '</span>'; }).join('') + '</div>';
+  // A heading sorts by its column; pressed again, it turns the order round.
+  var srt = dkSort(), flip = dkFlip();
+  return '<div class="bs-dl-head" role="row">' + [['name', 'Deck'], ['ci', 'Colours'], ['br', 'Bracket'], ['n', 'Cards'], ['sc', 'Score'], old ? 0 : ['as', 'Assembled'], old ? 0 : ['or', 'To order'], ['at', 'Changed']].map(function(c){
+    if(!c) return '<span role="columnheader"></span>';
+    var on = srt === c[0], down = !!DK_SORTS.filter(function(s){ return s[0] === c[0]; })[0][4] !== (on && flip);
+    return '<span role="columnheader" aria-sort="' + (!on ? 'none' : down ? 'descending' : 'ascending') + '"><button type="button" data-dkcol="' + c[0] + '"' + (on ? ' class="on"' : '') + '>' + c[1] +
+      (on ? '<span class="bs-dl-dir' + (down ? '' : ' bs-up') + '">' + ico('chev') + '</span>' : '') + '</button></span>'; }).join('') + '<span role="columnheader"><span class="bs-sr">Actions</span></span></div>';
 }
 function deckRowHtml(x){
   var busy = IMPORT.busy && IMPORT.key === x.id, q = moxQuiet(), p = x.sum && x.sum.pillars, notes = [];
-  var d = x.old ? null : deckOf(x.id), a = d && d.cmd && (d.deck || []).length ? asmOf(x.id, d) : null;
+  var a = x.old ? null : asmAt(x.id);
   if(x.old) notes.push('Original, before ' + esc(relDate({ rel:x.old })));
   if(x.hid) notes.push('Hidden');
   if(!q && x.chg) notes.push(x.chg + (x.chg > 1 ? ' changes' : ' change') + ' to send');
@@ -4689,7 +4746,7 @@ function remoteTile(fd){
 // "Import a deck" (SPEC2 A): a pasted list or a deck link. The sheet is openImportSheet() below.
 function importBtnHtml(id){ return '<button class="bs-btn bs-primary" type="button" id="' + (id || 'dkImport') + '">' + ico('import', 'bs-i16') + 'Import a deck</button>'; }
 function drawDecks(){
-  TILE_GOT = null;
+  TILE_GOT = null; DK_A = {};
   // Start reading Moxfield first, so the page below already shows that it is busy.
   if(!FEED.p && !FEED.tried) feed().then(redrawForFeed, redrawForFeed);
   // Decks started and left without a commander are not worth a tile.
@@ -4706,31 +4763,41 @@ function drawDecks(){
   var hidN = live.filter(function(r){ return r.hid; }).length, showHid = lsGet('brew.showhid') === '1';
   var vis = showOld ? olds : showHid ? live : live.filter(function(r){ return !r.hid; });
   if(showOld){ remote = []; hidN = 0; }
-  var lst = dkList();
-  var items = vis.map(function(r){ return { k:deckTitle(r), h:lst ? deckRowHtml(r) : deckTile(r), at:r.at || 0, br:r.bracket || 0, ci:ciKey(r.ci) }; })
+  var lst = dkList(), F = vis.map(dkFacts), nf = dkfN(), facts = F.filter(function(f){ return dkfMatch(f); });
+  if(nf) remote = [];
+  var items = facts.map(function(f){ var r = f.x, a = f.a; return { k:deckTitle(r), h:lst ? deckRowHtml(r) : deckTile(r), at:r.at || 0, br:r.bracket || 0, ci:ciKey(r.ci), n:r.n, sc:f.sc, as:a && a.t ? a.g / (a.t + a.o) : null, or:a ? a.o : null }; })
     .concat(remote.map(function(d){ return { k:d.name, h:lst ? remoteRow(d) : remoteTile(d), at:Date.parse(d.updated) || 0, br:d.bracket || 0, ci:ciKey(d.ci) }; }));
   var srt = dkSort(), quiet = moxQuiet(), notes = vis.reduce(function(s, r){ return s + moxNotes(r); }, 0);
+  var S0 = DK_SORTS.filter(function(x){ return x[0] === srt; })[0], flip = dkFlip(), dir = !!S0[4] !== flip ? -1 : 1;
   items.sort(function(a, b){
-    // Newest first; brackets low to high, unset last; colours by how many, then in WUBRG order. Ties go by name.
-    var d = srt === 'at' ? b.at - a.at : srt === 'br' ? (a.br || 9) - (b.br || 9) : srt === 'ci' ? (a.ci < b.ci ? -1 : a.ci > b.ci ? 1 : 0) : 0;
-    return d || a.k.localeCompare(b.k, undefined, { numeric:true, sensitivity:'base' }) || a.br - b.br;
+    // Colours go by how many, then in WUBRG order. Ties go by name, then bracket.
+    var u = a[srt], w = b[srt], none = function(v){ return v == null || (srt === 'br' && !v); }, d = 0, nm = a.k.localeCompare(b.k, undefined, { numeric:true, sensitivity:'base' });
+    if(srt === 'name') d = nm * dir;
+    else if(none(u) || none(w)) d = none(u) - none(w);
+    else d = (u < w ? -1 : u > w ? 1 : 0) * dir;
+    return d || nm || a.br - b.br;
   });
-  var sub = showOld ? olds.length + ' original' + (olds.length > 1 ? 's' : '') + ', locked as they were before a bracket update.' : vis.length ? vis.length + ' deck' + (vis.length > 1 ? 's' : '') + (PC.on ? ' on this PC' : ' on this device') + (remote.length ? ', ' + remote.length + ' more on Moxfield' : '') + (hidN && !showHid ? ', ' + hidN + ' hidden' : '') + '. Open a deck to see it.'
+  var sub = nf ? 'Showing ' + facts.length + ' of ' + vis.length + (vis.length === 1 ? ' deck.' : ' decks.') : showOld ? olds.length + ' original' + (olds.length > 1 ? 's' : '') + ', locked as they were before a bracket update.' : vis.length ? vis.length + ' deck' + (vis.length > 1 ? 's' : '') + (PC.on ? ' on this PC' : ' on this device') + (remote.length ? ', ' + remote.length + ' more on Moxfield' : '') + (hidN && !showHid ? ', ' + hidN + ' hidden' : '') + '. Open a deck to see it.'
     : remote.length ? remote.length + ' deck' + (remote.length > 1 ? 's' : '') + ' on Moxfield. Open one to bring it in.' : 'Import a deck from a list or a Moxfield link, or start a new one from a commander.';
   var h = '<div class="bs-pagehead"><div><h1 class="bs-title">' + (showOld ? 'Originals' : 'Your decks') + '</h1><p class="bs-sub">' + sub + '</p></div><div class="bs-acts">' +
     '<button class="bs-btn" type="button" id="dkRefresh"' + (FEED.busy || IMPORT.busy ? ' disabled' : '') + '>' + (FEED.busy ? '<span class="bs-spin"></span>Checking Moxfield' : ico('refresh', 'bs-i16') + 'Refresh from Moxfield') + '</button>' +
     (PG('compare') ? '<a class="bs-btn" href="#compare">Compare</a>' : '') + importBtnHtml() +
     '<button class="bs-btn" type="button" id="dkNew">' + ico('plus', 'bs-i16') + 'New deck</button></div></div>';
   if(rows.length) h += findHtml();
-  if(items.length > 1 || quiet || notes || hidN || olds.length) h += '<div class="bs-dkbar">' +
-    (items.length > 1 ? '<span class="bs-label">Sort</span><div class="bs-seg" role="group" aria-label="Sort decks">' + DK_SORTS.map(function(s){ var on = srt === s[0]; return '<button type="button" data-dksort="' + s[0] + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + s[1] + '</button>'; }).join('') + '</div>' +
+  if(vis.length > 1 || nf || quiet || notes || hidN || olds.length) h += '<div class="bs-dkbar">' +
+    (vis.length > 1 || nf ? '<div class="bs-dksort"><label class="bs-label" for="dkSortSel">Sort</label><select id="dkSortSel">' + DK_SORTS.filter(function(x){ return !showOld || (x[0] !== 'as' && x[0] !== 'or') || x[0] === srt; }).map(function(x){ return '<option value="' + x[0] + '"' + (srt === x[0] ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select>' +
+      '<button class="bs-btn bs-sm" type="button" data-dkflip aria-label="Order: ' + S0[flip ? 3 : 2] + '. Turn it round">' + S0[flip ? 3 : 2] + '</button></div>' +
+      '<button class="bs-btn bs-sm' + (nf ? ' bs-primary' : '') + '" type="button" data-dkf="open" aria-expanded="' + DKF.open + '">Filters' + (nf ? ' <span class="bs-num">' + nf + '</span>' : '') + '</button>' +
+      (nf ? '<button class="bs-btn bs-sm bs-quiet" type="button" data-dkf="clear">Clear</button>' : '') +
       '<div class="bs-seg bs-dkview" role="group" aria-label="How decks are shown">' + [['tiles', 'Tiles'], ['list', 'List']].map(function(v){ var on = lst === (v[0] === 'list'); return '<button type="button" data-dkview="' + v[0] + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + v[1] + '</button>'; }).join('') + '</div>' : '') +
     (quiet || notes ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-moxquiet aria-pressed="' + quiet + '">' + (quiet ? 'Show Moxfield notes' + (notes ? ' <span class="bs-num">(' + notes + ')</span>' : '') : 'Hide Moxfield notes') + '</button>' : '') +
     (hidN ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-showhid aria-pressed="' + showHid + '">' + (showHid ? 'Hide the hidden decks' : 'Hidden decks <span class="bs-num">(' + hidN + ')</span>') + '</button>' : '') +
     (olds.length ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-showold aria-pressed="' + showOld + '">' + (showOld ? 'Back to your decks' : 'Originals <span class="bs-num">(' + olds.length + ')</span>') + '</button>' : '') +
-    '</div>';
+    '</div>' + (DKF.open && (vis.length > 1 || nf) ? dkfPanel(F) : '');
   if(FEED.tried && !f && !quiet) h += '<div class="bs-callout bs-warn" style="margin-bottom:var(--s5)">' + ico('warn') + '<div class="sh-err"><p><b>' + (/no deck list/.test(FEED.err) ? 'No Moxfield decks for this name yet.' : 'Could not reach Moxfield.') + '</b> Showing the decks already on this device. ' + esc(FEED.err) + '.</p><button class="bs-btn bs-sm" type="button" id="dkRetry">Try again</button></div></div>';
-  if(!items.length && FEED.tried && !FEED.busy){
+  if(!items.length && nf){
+    h += '<div class="bs-empty">' + ico('deck') + '<h3 class="bs-empty-title">No decks match these filters</h3><div class="bs-acts"><button class="bs-btn" type="button" data-dkf="clear">Clear filters</button></div></div>';
+  } else if(!items.length && FEED.tried && !FEED.busy){
     h += '<div class="bs-empty">' + ico('deck') + '<h3 class="bs-empty-title">No decks yet</h3><p>Import a deck from a list or a Moxfield link, or start a new one from a commander.</p>' +
       '<div class="bs-acts">' + importBtnHtml('dkImport2') + '<button class="bs-btn bs-primary" type="button" id="dkNew2">New deck</button></div></div>';
   } else if(lst && items.length){
@@ -4744,7 +4811,9 @@ function drawDecks(){
   var ae = document.activeElement, at = ae && ae.matches && ae.matches('[data-find]') ? ae.selectionStart : null;
   main.innerHTML = h;
   if(at != null){ var fi = main.querySelector('[data-find]'); if(fi){ fi.focus(); fi.setSelectionRange(at, at); } }
+  DK_A = null;
   main.onclick = onDecksClick;
+  var sel = $('dkSortSel'); if(sel) sel.onchange = function(){ dkSetSort(sel.value, false); var s2 = $('dkSortSel'); if(s2) s2.focus({ preventScroll:true }); };
   main.oninput = function(e){ if(!e.target.matches('[data-find]')) return; FIND.q = e.target.value; clearTimeout(FIND.t);
     FIND.t = setTimeout(function(){ var box = $('findOut'); if(box) box.innerHTML = findResults(); }, 120); };
 }
@@ -4787,7 +4856,9 @@ function findResults(){
 }
 function onDecksClick(e){
   var t = e.target;
-  var so = t.closest('[data-dksort]'); if(so){ lsSet('brew.dksort', so.getAttribute('data-dksort')); drawDecks(); return; }
+  if(dkfClick(t)) return;
+  if(t.closest('[data-dkflip]')){ dkSetSort(dkSort(), !dkFlip()); var fb = main.querySelector('[data-dkflip]'); if(fb) fb.focus({ preventScroll:true }); return; }
+  var so = t.closest('[data-dkcol]'); if(so){ var sk = so.getAttribute('data-dkcol'); dkSetSort(sk, dkSort() === sk && !dkFlip()); var sh = main.querySelector('[data-dkcol="' + sk + '"]'); if(sh) sh.focus({ preventScroll:true }); return; }
   var vw = t.closest('[data-dkview]'); if(vw){ var vk = vw.getAttribute('data-dkview'); lsSet('brew.dkview', vk); drawDecks(); var vf = main.querySelector('[data-dkview="' + vk + '"]'); if(vf) vf.focus({ preventScroll:true }); return; }
   var cy = t.closest('[data-copydeck]'); if(cy){ copyDeck(cy.getAttribute('data-copydeck')); return; }
   if(t.closest('[data-moxquiet]')){ lsSet('brew.moxquiet', moxQuiet() ? '0' : '1'); drawDecks(); return; }
