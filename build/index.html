@@ -4513,6 +4513,7 @@ var BASIC_CARDS = {};
 var SHOW_REMOTE = false, SHOW_OLD = false;   // SHOW_OLD: Your decks shows the originals, this visit only
 var DK_SORTS = [['name', 'Name'], ['at', 'Last changed'], ['br', 'Bracket'], ['ci', 'Colours']];
 function dkSort(){ var s = lsGet('brew.dksort'); return DK_SORTS.some(function(x){ return x[0] === s; }) ? s : 'name'; }
+function dkList(){ return lsGet('brew.dkview') === 'list'; }
 function moxQuiet(){ return lsGet('brew.moxquiet') === '1'; }
 function moxNotes(x){ return (x.chg ? 1 : 0) + (newerOnMox(x) ? 1 : 0) + (x.mox && goneFromMox(x.mox.id) ? 1 : 0); }
 function hideDeck(id, on){
@@ -4549,7 +4550,7 @@ function deckTile(x){
   var newer = newerOnMox(x), sum = x.sum, busy = IMPORT.busy && IMPORT.key === x.id;
   var foot = busy ? progHtml(IMPORT.step) : '<span>Changed ' + ago(x.at) + '</span><span class="bs-grow"></span>' +
     // A Moxfield deck too: brought in while he was halfway through an edit there, it can have 101.
-    (x.n !== 100 && x.cmd && (x.mox || x.src || !x.step || x.step >= 4) ? '<span class="bs-badge bs-warn">' + (x.n < 100 ? (100 - x.n) + (100 - x.n === 1 ? ' card short' : ' cards short') : (x.n - 100) + (x.n - 100 === 1 ? ' card too many' : ' cards too many')) + '</span>' : '');
+    (x.n !== 100 && x.cmd && (x.mox || x.src || !x.step || x.step >= 4) ? '<span class="bs-badge bs-warn">' + (x.n < 100 ? (100 - x.n) + (100 - x.n === 1 ? ' card short' : ' cards short') : (x.n - 100) + (x.n - 100 === 1 ? ' card too many' : ' cards too many')) + '</span>' : '') + copyDeckBtn(x);
   return '<article class="bs-dtile' + (x.id === CUR || versOf(x.id).some(function(r){ return r.id === CUR; }) ? ' on' : '') + '">' +
     '<div class="bs-dtile-art' + (x.art ? '' : ' bs-noart') + '">' + (x.art ? '<img src="' + esc(x.art) + '" alt="" loading="lazy">' : ico('deck')) +
       '<div class="bs-dtile-badges">' + tileBadges(x, newer) + '</div>' +
@@ -4594,6 +4595,74 @@ function asmTileHtml(id){
     '<span class="bs-meter bs-sm" style="--v:' + v + '" role="meter" aria-valuemin="0" aria-valuemax="' + a.t + '" aria-valuenow="' + a.g + '" aria-label="Assembled ' + a.g + ' of ' + a.t + '"></span></div>' +
     (a.o || a.tp ? '<p class="bs-dtile-asmo">' + (a.o ? '<span class="bs-warnn">' + a.o + ' to order</span>' : '') + (a.tp ? '<span class="bs-warnn">' + a.tp + ' temporary</span>' : '') + '</p>' : '') + '</div>';
 }
+/* List view (Tom, 2026-12-28: "a list view so I can see all my decks at a glance"): one row a deck, with the same facts
+   as its tile in columns. The whole row opens the deck; the version switch, Copy deck and the menu sit above it. */
+function lcol(k, cls, h){ return '<span class="bs-dl-c ' + cls + '" role="cell"' + (h ? ' data-k="' + k + '"' : '') + '>' + h + '</span>'; }
+function deckListHead(old){
+  return '<div class="bs-dl-head" role="row">' + ['Deck', 'Colours', 'Bracket', 'Cards', 'Score', old ? '' : 'Assembled', old ? '' : 'To order', 'Changed', ''].map(function(t){
+    return '<span role="columnheader">' + (t || '<span class="bs-sr">Actions</span>') + '</span>'; }).join('') + '</div>';
+}
+function deckRowHtml(x){
+  var busy = IMPORT.busy && IMPORT.key === x.id, q = moxQuiet(), p = x.sum && x.sum.pillars, notes = [];
+  var d = x.old ? null : deckOf(x.id), a = d && d.cmd && (d.deck || []).length ? asmOf(x.id, d) : null;
+  if(x.old) notes.push('Original, before ' + esc(relDate({ rel:x.old })));
+  if(x.hid) notes.push('Hidden');
+  if(!q && x.chg) notes.push(x.chg + (x.chg > 1 ? ' changes' : ' change') + ' to send');
+  if(!q && newerOnMox(x)) notes.push('Newer on Moxfield');
+  if(!q && x.mox && goneFromMox(x.mox.id)) notes.push('Not on Moxfield now');
+  if(!x.mox && x.step && x.step < 4) notes.push('Step ' + x.step + ': ' + STEP_NAMES[x.step - 1]);
+  if(a && a.tp) notes.push(a.tp + ' temporary');
+  var off = x.n !== 100 && (x.old || x.mox || x.src || !x.step || x.step >= 4);
+  return '<div class="bs-dl-row' + (x.id === CUR || versOf(x.id).some(function(r){ return r.id === CUR; }) ? ' on' : '') + '" role="row">' +
+    '<span class="bs-dl-name" role="cell"><span class="bs-dl-art">' + (x.art ? '<img src="' + esc(x.art) + '" alt="" loading="lazy">' : ico('deck', 'bs-i16')) + '</span><span class="bs-dl-t">' +
+      '<button class="bs-dl-open" type="button" data-open="' + x.id + '">' + esc(deckTitle(x)) + '</button>' +
+      '<span class="bs-dl-note" data-prog="' + x.id + '">' + (busy ? progHtml(IMPORT.step) : notes.join(', ')) + '</span></span></span>' +
+    lcol('Colours', 'bs-dl-ci', '<span class="bs-pips">' + pipHtml(x.ci || []) + '</span>') +
+    lcol('Bracket', 'bs-dl-br', versOf(x.id).length ? verSeg(x.id, x.id) : x.bracket && BRACKETS[x.bracket] ? '<span class="bs-num" title="Bracket ' + x.bracket + ': ' + BRACKETS[x.bracket].name + '">B' + x.bracket + '</span>' : '') +
+    lcol('Cards', 'bs-dl-n bs-num' + (off ? ' bs-dl-warn' : ''), '' + x.n) +
+    lcol('Score', 'bs-dl-n bs-num', p && p.sv >= 2 && typeof p.o === 'number' ? p.o.toFixed(1) : '') +
+    lcol('Assembled', 'bs-dl-n bs-num', a ? a.g + ' of ' + a.t : '') +
+    lcol('To order', 'bs-dl-n bs-num' + (a && a.o ? ' bs-dl-warn' : ''), a && a.o ? '' + a.o : '') +
+    lcol('Changed', 'bs-dl-at', ago(x.at)) +
+    '<span class="bs-dl-acts" role="cell">' + copyDeckBtn(x) +
+      '<button class="bs-ibtn bs-sm" type="button" data-menu="' + x.id + '" aria-label="More for ' + esc(deckTitle(x)) + '">' + ico('more', 'bs-i16') + '</button></span></div>';
+}
+function copyDeckBtn(x){ return '<button class="bs-btn bs-sm" type="button" data-copydeck="' + x.id + '" aria-label="Copy deck: ' + esc(deckLabel(x)) + '">' + ico('copy', 'bs-i16') + 'Copy deck</button>'; }
+/* Copy deck (Tom, 2026-12-28): a second deck with the same cards, side deck, categories and bracket, that changes on its
+   own. Its box starts empty: the paper cards are in the first deck's box. Not linked to Moxfield, so it never sends
+   there. A copy of an original is an ordinary deck he can change. */
+function copyDeck(id){
+  if(id === CUR) save({ quiet:true });
+  var row = shelfRow(id), d = loadId(id); if(!row || !d) return;
+  var nid = newId(), c = JSON.parse(JSON.stringify(d)), r2 = JSON.parse(JSON.stringify(row)), base = deckLabel(row) + ' copy', name = base, i = 2, wasOld = SHOW_OLD;
+  var taken = shelf().map(deckTitle); while(taken.indexOf(name) >= 0) name = base + ' ' + i++;
+  c.prints = Object.assign({}, deckPrints(d)); c.pool = c.side = c.base = null;
+  ['mox', 'from', 'printsAt', 'printsRead', 'pair', 'old', 'oldOf', 'got', 'gotN', 'order', 'temp', 'chg', 'hid'].forEach(function(k){ delete c[k]; delete r2[k]; });
+  c.name = r2.name = name; c.src = r2.src = d.mox ? '' : d.src || ''; c.page = 'deck'; c.rev = r2.rev = 1; r2.id = nid; r2.at = Date.now();
+  if(!lsSet('forge.deck.' + nid, JSON.stringify(c))){ toast('<b>Could not save.</b> This browser\'s storage is full.', { kind:'bad' }); return; }
+  putShelf([r2].concat(shelf())); SHOW_OLD = false; drawDecks();
+  var el = main.querySelector('[data-open="' + nid + '"]'); if(el){ el.focus({ preventScroll:true }); el.scrollIntoView({ block:'nearest' }); }
+  toast('Made <b>' + esc(name) + '</b>.', { undo:function(){
+    if(CUR === nid){ stopAnalyse(); CUR = id; lsSet('forge.cur', id); S = loadId(id) || fresh(); resetDeckGlobals(); if(APP.view !== 'decks') navDeck(id, 'deck'); }
+    lsDel('forge.deck.' + nid); markGone(nid, true); putShelf(shelf().filter(function(r){ return r.id !== nid; })); SHOW_OLD = wasOld; if(APP.view === 'decks') drawDecks(); return true; } });
+}
+// The card list as text, from the stored deck, so a deck need not be open.
+function copyList(id){
+  if(id === CUR) save({ quiet:true });
+  var d = loadId(id), B = d && d.boards || {}; if(!d) return;
+  var out = ['Commander'].concat(countLines([d.cmd, d.partner].filter(Boolean)), ['', 'Deck'], countLines(d.deck || []));
+  if(d.companion) out.push('', 'Companion', '1 ' + d.companion);
+  if((B.side || []).length) out = out.concat(['', 'Sideboard'], countLines(B.side));
+  if((B.maybe || []).length) out = out.concat(['', 'Maybeboard'], countLines(B.maybe));
+  (navigator.clipboard ? navigator.clipboard.writeText(out.join('\n') + '\n') : Promise.reject()).then(function(){ toast('Copied the card list of <b>' + esc(deckTitle(d.name ? d : shelfRow(id))) + '</b>.'); }, function(){ toast('Copy failed.', { kind:'bad' }); });
+}
+function remoteRow(fd){
+  var n = (fd.main || []).concat(fd.commanders || []).reduce(function(s, c){ return s + (c.q || 1); }, 0), busy = IMPORT.busy && IMPORT.key === fd.id;
+  return '<div class="bs-dl-row" role="row"><span class="bs-dl-name" role="cell"><span class="bs-dl-art">' + ico('deck', 'bs-i16') + '</span><span class="bs-dl-t"><button class="bs-dl-open" type="button" data-import="' + esc(fd.id) + '">' + esc(fd.name) + '</button>' +
+    '<span class="bs-dl-note" data-prog="' + esc(fd.id) + '">' + (busy ? progHtml(IMPORT.step) : 'On Moxfield, not brought in yet') + '</span></span></span>' +
+    lcol('Colours', 'bs-dl-ci', '<span class="bs-pips">' + pipHtml(fd.ci || []) + '</span>') + lcol('Bracket', 'bs-dl-br bs-num', fd.bracket ? 'B' + fd.bracket : '') + lcol('Cards', 'bs-dl-n bs-num', '' + n) +
+    lcol('', '', '') + lcol('', '', '') + lcol('', '', '') + lcol('Changed', 'bs-dl-at', fd.updated ? ago(Date.parse(fd.updated)) : '') + '<span class="bs-dl-acts" role="cell"></span></div>';
+}
 function remoteTile(fd){
   var busy = IMPORT.busy && IMPORT.key === fd.id, c0 = (fd.commanders || [])[0];
   var art = c0 && c0.sid ? 'https://cards.scryfall.io/art_crop/front/' + c0.sid.charAt(0) + '/' + c0.sid.charAt(1) + '/' + c0.sid + '.jpg' : '';
@@ -4631,8 +4700,9 @@ function drawDecks(){
   var hidN = live.filter(function(r){ return r.hid; }).length, showHid = lsGet('brew.showhid') === '1';
   var vis = showOld ? olds : showHid ? live : live.filter(function(r){ return !r.hid; });
   if(showOld){ remote = []; hidN = 0; }
-  var items = vis.map(function(r){ return { k:deckTitle(r), h:deckTile(r), at:r.at || 0, br:r.bracket || 0, ci:ciKey(r.ci) }; })
-    .concat(remote.map(function(d){ return { k:d.name, h:remoteTile(d), at:Date.parse(d.updated) || 0, br:d.bracket || 0, ci:ciKey(d.ci) }; }));
+  var lst = dkList();
+  var items = vis.map(function(r){ return { k:deckTitle(r), h:lst ? deckRowHtml(r) : deckTile(r), at:r.at || 0, br:r.bracket || 0, ci:ciKey(r.ci) }; })
+    .concat(remote.map(function(d){ return { k:d.name, h:lst ? remoteRow(d) : remoteTile(d), at:Date.parse(d.updated) || 0, br:d.bracket || 0, ci:ciKey(d.ci) }; }));
   var srt = dkSort(), quiet = moxQuiet(), notes = vis.reduce(function(s, r){ return s + moxNotes(r); }, 0);
   items.sort(function(a, b){
     // Newest first; brackets low to high, unset last; colours by how many, then in WUBRG order. Ties go by name.
@@ -4647,7 +4717,8 @@ function drawDecks(){
     '<button class="bs-btn" type="button" id="dkNew">' + ico('plus', 'bs-i16') + 'New deck</button></div></div>';
   if(rows.length) h += findHtml();
   if(items.length > 1 || quiet || notes || hidN || olds.length) h += '<div class="bs-dkbar">' +
-    (items.length > 1 ? '<span class="bs-label">Sort</span><div class="bs-seg" role="group" aria-label="Sort decks">' + DK_SORTS.map(function(s){ var on = srt === s[0]; return '<button type="button" data-dksort="' + s[0] + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + s[1] + '</button>'; }).join('') + '</div>' : '') +
+    (items.length > 1 ? '<span class="bs-label">Sort</span><div class="bs-seg" role="group" aria-label="Sort decks">' + DK_SORTS.map(function(s){ var on = srt === s[0]; return '<button type="button" data-dksort="' + s[0] + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + s[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="bs-seg bs-dkview" role="group" aria-label="How decks are shown">' + [['tiles', 'Tiles'], ['list', 'List']].map(function(v){ var on = lst === (v[0] === 'list'); return '<button type="button" data-dkview="' + v[0] + '" aria-pressed="' + on + '"' + (on ? ' class="on"' : '') + '>' + v[1] + '</button>'; }).join('') + '</div>' : '') +
     (quiet || notes ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-moxquiet aria-pressed="' + quiet + '">' + (quiet ? 'Show Moxfield notes' + (notes ? ' <span class="bs-num">(' + notes + ')</span>' : '') : 'Hide Moxfield notes') + '</button>' : '') +
     (hidN ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-showhid aria-pressed="' + showHid + '">' + (showHid ? 'Hide the hidden decks' : 'Hidden decks <span class="bs-num">(' + hidN + ')</span>') + '</button>' : '') +
     (olds.length ? '<button class="bs-btn bs-sm bs-dkquiet" type="button" data-showold aria-pressed="' + showOld + '">' + (showOld ? 'Back to your decks' : 'Originals <span class="bs-num">(' + olds.length + ')</span>') + '</button>' : '') +
@@ -4656,6 +4727,8 @@ function drawDecks(){
   if(!items.length && FEED.tried && !FEED.busy){
     h += '<div class="bs-empty">' + ico('deck') + '<h3 class="bs-empty-title">No decks yet</h3><p>Import a deck from a list or a Moxfield link, or start a new one from a commander.</p>' +
       '<div class="bs-acts">' + importBtnHtml('dkImport2') + '<button class="bs-btn bs-primary" type="button" id="dkNew2">New deck</button></div></div>';
+  } else if(lst && items.length){
+    h += '<div class="bs-dl" role="table" aria-label="' + (showOld ? 'Originals' : 'Your decks') + '">' + deckListHead(showOld) + items.map(function(x){ return x.h; }).join('') + '</div>';
   } else {
     h += '<div class="bs-grid" style="--grid-min:300px">' + items.map(function(x){ return x.h; }).join('');
     if(SHOW_REMOTE && !f && (FEED.busy || !FEED.tried)) h += '<article class="bs-dtile" aria-busy="true" aria-label="Loading decks from Moxfield"><span class="bs-skel bs-skel-art"></span><div class="bs-dtile-body"><span class="bs-skel bs-skel-title" style="--w:70%"></span><span class="bs-skel bs-skel-line" style="--w:45%"></span><span class="bs-skel bs-skel-line"></span></div></article>';
@@ -4710,6 +4783,8 @@ function findResults(){
 function onDecksClick(e){
   var t = e.target;
   var so = t.closest('[data-dksort]'); if(so){ lsSet('brew.dksort', so.getAttribute('data-dksort')); drawDecks(); return; }
+  var vw = t.closest('[data-dkview]'); if(vw){ var vk = vw.getAttribute('data-dkview'); lsSet('brew.dkview', vk); drawDecks(); var vf = main.querySelector('[data-dkview="' + vk + '"]'); if(vf) vf.focus({ preventScroll:true }); return; }
+  var cy = t.closest('[data-copydeck]'); if(cy){ copyDeck(cy.getAttribute('data-copydeck')); return; }
   if(t.closest('[data-moxquiet]')){ lsSet('brew.moxquiet', moxQuiet() ? '0' : '1'); drawDecks(); return; }
   if(t.closest('[data-showold]')){ SHOW_OLD = !SHOW_OLD; drawDecks(); return; }
   if(t.closest('[data-showhid]')){ lsSet('brew.showhid', lsGet('brew.showhid') === '1' ? '0' : '1'); drawDecks(); return; }
@@ -4791,7 +4866,9 @@ async function refreshAll(){
 }
 function deckMenu(btn, id, at){
   var row = shelfRow(id); if(!row) return;
-  var items = [{ label:'Open', icon:'arrow', fn:function(){ navDeck(id); } }, { label:'Rename', icon:'pencil', fn:function(){ renameDeck(id); } }];
+  var items = [{ label:'Open', icon:'arrow', fn:function(){ navDeck(id); } }, { label:'Rename', icon:'pencil', fn:function(){ renameDeck(id); } },
+    { label:'Copy deck', icon:'copy', note:'A second deck with the same cards', fn:function(){ copyDeck(id); } },
+    { label:'Copy the card list', icon:'copy', note:'As text, to paste somewhere else', fn:function(){ copyList(id); } }];
   if(row.mox){
     if(row.mox.url && !goneFromMox(row.mox.id)) items.push({ label:'Open on Moxfield', icon:'ext', fn:function(){ openOut(row.mox.url); } });
     var fd = feedDeck(row.mox.id);

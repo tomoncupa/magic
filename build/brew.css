@@ -385,6 +385,44 @@ button.bs-bracket::after{content:'';position:absolute;left:0;right:0;top:50%;hei
 .bs-dtile-foot .bs-btn,.bs-dtile-foot a,.bs-dtile-body > .bs-btn{position:relative;z-index:2}
 .bs-dtile.bs-remote .bs-dtile-art img{opacity:.55}
 
+/* ============ deck list (Your decks, List) ============ */
+.bs-dl{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden}
+.bs-dl-head,.bs-dl-row{display:grid;grid-template-columns:minmax(0,1fr) 92px 104px 52px 52px 84px 68px 84px 172px;align-items:center;gap:0 var(--s4);padding:0 var(--s4)}
+.bs-dl-head{min-height:36px;border-bottom:1px solid var(--line2);font-family:var(--disp);font-weight:600;font-size:var(--t1);letter-spacing:var(--cap);text-transform:uppercase;color:var(--ink3)}
+.bs-dl-row{position:relative;min-height:54px;font-size:var(--t2);color:var(--ink2)}
+.bs-dl-row + .bs-dl-row{border-top:1px solid var(--line)}
+.bs-dl-row.on{box-shadow:inset 3px 0 0 var(--brass)}
+.bs-dl-name{display:flex;align-items:center;gap:var(--s3);min-width:0}
+.bs-dl-art{flex:none;display:grid;place-items:center;width:56px;height:40px;border-radius:4px;overflow:hidden;background:var(--bg4);color:var(--ink3)}
+.bs-dl-art img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 25%}
+.bs-dl-t{display:flex;flex-direction:column;min-width:0;padding:var(--s2) 0}
+.bs-dl-open{padding:0;border:0;background:none;text-align:left;font-family:var(--disp);font-weight:700;font-size:var(--t3);line-height:1.2;color:var(--ink);cursor:pointer;overflow-wrap:anywhere}
+.bs-dl-open::after{content:'';position:absolute;inset:0;z-index:1}
+.bs-dl-open:focus-visible{outline:none}
+.bs-dl-open:focus-visible::after{outline:2px solid var(--brass);outline-offset:-2px}
+.bs-dl-note{font-size:var(--t1);line-height:1.3;color:var(--ink3)}
+.bs-dl-note:empty{display:none}
+.bs-dl-warn{color:var(--warn)}
+.bs-dl-row .bs-ver{position:relative;z-index:2}
+.bs-dl-acts{position:relative;z-index:2;display:flex;justify-content:flex-end;gap:var(--s2)}
+@media (hover:hover) and (pointer:fine){ .bs-dl-row:hover{background:var(--bg3)} }
+@media (max-width:1099px){
+  .bs-dl-head{display:none}
+  .bs-dl-row{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s4);padding:var(--s2) var(--s4) var(--s3)}
+  .bs-dl-name{flex:1 1 100%}
+  .bs-dl-c:empty{display:none}
+  .bs-dl-n[data-k]::before,.bs-dl-at[data-k]::before{content:attr(data-k) ' ';font-family:var(--ui);color:var(--ink3)}
+  .bs-dl-acts{margin-left:auto}
+}
+@media (max-width:640px){
+  .bs-dl-row{gap:var(--s1) var(--s3)}
+  .bs-dl-name{padding-right:44px}
+  .bs-dl-acts{position:absolute;right:var(--s3);top:var(--s3)}
+  .bs-dl-acts [data-copydeck],.bs-dl-at{display:none}   /* Copy deck is in the menu here, so more decks fit */
+  .bs-dl-n[data-k=Cards]::before{content:none}
+  .bs-dl-n[data-k=Cards]::after{content:' cards';color:var(--ink3)}
+}
+
 /* ============ card tile (picture grid) ============ */
 .bs-cgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card-min,150px)),1fr));gap:var(--s5) var(--s4)}
 @media (max-width:420px){ .bs-cgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4) var(--s3)} }
