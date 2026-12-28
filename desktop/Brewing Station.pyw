@@ -307,6 +307,38 @@ SYSTEM = ("You are a Magic: The Gathering Commander player of the highest level,
 MODEL, EFFORT = "claude-opus-5-5", "medium"
 WEB_TOOLS = "WebSearch,WebFetch"
 
+# Tom, 2026-12-29: "do the MCP server". mtg-mcp-server 3.0.0 (github.com/j4th/mtg-mcp-server) gives Ask Claude the exact
+# card text, official rulings, the rules book and Commander Spellbook's combos. Only where it is installed (Tom's PC).
+# Its EDHREC numbers read 0% for every card, so that part is off; the page sends its own EDHREC numbers.
+MTG_EXE = os.path.join(os.path.expanduser("~"), ".local", "bin", "mtg-mcp-server.exe")
+MTG_KEEP = ("scryfall_card_details", "scryfall_card_rulings", "scryfall_search_cards", "rules_lookup", "spellbook_find_combos")
+# Every other tool it has is left out by name: loading them all cost about 12,000 tokens a question.
+MTG_DROP = ("ping scryfall_card_price scryfall_set_info scryfall_whats_new spellbook_combo_details "
+            "spellbook_find_decklist_combos spellbook_estimate_bracket commander_overview evaluate_upgrade "
+            "draft_pack_pick suggest_cuts card_comparison budget_upgrade deck_analysis set_overview theme_search "
+            "build_around complete_deck commander_comparison tribal_staples precon_upgrade color_identity_staples "
+            "sealed_pool_build draft_signal_read draft_log_review rotation_check metagame_snapshot "
+            "archetype_decklist archetype_comparison format_entry_guide suggest_sideboard sideboard_guide "
+            "sideboard_matrix deck_validate suggest_mana_base price_comparison keyword_explain rules_interaction "
+            "rules_scenario combat_calculator").split()
+MTG_ENV = {"MTG_MCP_LOG_LEVEL": "ERROR",
+           "MTG_MCP_RULES_URL": "https://media.wizards.com/2026/downloads/MagicCompRules%2020261106.txt",
+           **{"MTG_MCP_ENABLE_" + x: "false" for x in
+              ("EDHREC", "17LANDS", "SPICERACK", "MTGGOLDFISH", "MOXFIELD", "BULK_DATA")}}
+
+MTG_SAY = (" You have mtg tools: exact card text and rulings, card search, the rules book, and known combos. Before you suggest "
+           "adding or cutting a card, read its text with them unless the message already gives it. Use them before the web.")
+
+
+def web_args():
+    """The command's tool arguments for a question that may look things up."""
+    if not os.path.isfile(MTG_EXE):
+        return ["--tools", WEB_TOOLS, "--allowedTools", WEB_TOOLS]
+    def full(names):
+        return ",".join("mcp__mtg__" + n for n in names)
+    return ["--tools", WEB_TOOLS, "--allowedTools", WEB_TOOLS + "," + full(MTG_KEEP), "--disallowedTools", full(MTG_DROP),
+            "--mcp-config", json.dumps({"mcpServers": {"mtg": {"command": MTG_EXE, "args": [], "env": MTG_ENV}}})]
+
 
 def claude_ask(prompt, web=False):
     # Two Claude processes renewing the sign-in at once fails the second; it clears in seconds.
@@ -326,12 +358,12 @@ def claude_ask_once(prompt, web=False):
     work = tempfile.mkdtemp(prefix="brew_ai_")
     try:
         proc = subprocess.run(
-            # Only the page's own prompt: no CLAUDE.md files, MCP servers, skills or Claude Code's own
+            # Only the page's own prompt: no CLAUDE.md files, MCP servers (bar web_args' one), skills or Claude Code's own
             # system prompt. That cut one question from about 48,000 tokens of context to under 700.
-            [exe, "-p", "--output-format", "json", "--model", MODEL, "--effort", EFFORT,
-             "--tools", WEB_TOOLS if web else ""] + (["--allowedTools", WEB_TOOLS] if web else []) + ["--no-session-persistence",
+            [exe, "-p", "--output-format", "json", "--model", MODEL, "--effort", EFFORT]
+            + (web_args() if web else ["--tools", ""]) + ["--no-session-persistence",
              "--setting-sources", "project", "--settings", json.dumps({"claudeMdExcludes": ["**/*.md"]}),
-             "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SYSTEM],
+             "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SYSTEM + (MTG_SAY if web and os.path.isfile(MTG_EXE) else "")],
             input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
             cwd=work, timeout=900, creationflags=NO_WINDOW)
     except subprocess.TimeoutExpired:
