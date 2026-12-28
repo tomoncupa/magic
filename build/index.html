@@ -857,7 +857,7 @@ function shelf(){ try{ return JSON.parse(lsGet('forge.decks') || '[]'); }catch(e
 function liveShelf(){ return shelf().filter(function(r){ return !r.old; }); }
 function lockSig(x){
   var nm = function(l){ return (l || []).map(function(d){ return d.n + '*' + (d.q || 1); }).sort(); }, b = x.boards || {};
-  return JSON.stringify([x.cmd ? x.cmd.n : '', x.partner ? x.partner.n : '', x.companion || '', x.bracket || 0, nm(x.deck), nm(b.side), nm(b.maybe)]);
+  return JSON.stringify([x.cmd ? x.cmd.n : '', x.partner ? x.partner.n : '', x.companion || '', x.bracket || 0, nm(x.deck), nm(b.side), nm(b.maybe), nm(b.shift)]);
 }
 /* Bracket versions (Tom, 2026-12-26: "a B3/B4 mode in Brewing station for the dual bracketed modes"): one deck kept as two
    lists. Both are decks of their own joined by S.pair / row.pair (one id for the two), so each keeps its list, bracket and
@@ -998,7 +998,7 @@ function takeStoredCopy(say){
   if(old && old.pool && x.cmd && old.cmd && x.cmd.n === old.cmd.n && (x.partner ? x.partner.n : '') === (old.partner ? old.partner.n : '')){
     x.base = old.base;
     var have = {}; old.pool.forEach(function(c){ var k = c.n.toLowerCase(); have[k] = 1; have[k.split(' // ')[0]] = 1; });
-    var all = (x.deck || []).concat((x.boards && x.boards.side) || [], (x.boards && x.boards.maybe) || []);
+    var all = (x.deck || []).concat((x.boards && x.boards.side) || [], (x.boards && x.boards.maybe) || [], (x.boards && x.boards.shift) || []);
     if(all.every(function(d){ return d.basic || isBasicName(d.n) || have[String(d.n).toLowerCase()]; })) x.pool = old.pool;
   }
   S = x; SWUNDO = []; POOLP = null;
@@ -1433,7 +1433,7 @@ async function loadPool(onStep){
   (s.deck || []).forEach(function(d){ var k = d.n.toLowerCase(); if(!d.basic && !m[k]) m[k] = { n:d.n, id:d.id, stats:{} }; });
   // So do the side deck and the maybeboard (a deck brought in from Moxfield has both).
   var bd = s.boards || {};
-  (bd.side || []).concat(bd.maybe || []).forEach(function(x){ var k = x.n.toLowerCase(); if(!isBasicName(x.n) && !m[k]) m[k] = { n:x.n, stats:{} }; });
+  (bd.side || []).concat(bd.maybe || [], bd.shift || []).forEach(function(x){ var k = x.n.toLowerCase(); if(!isBasicName(x.n) && !m[k]) m[k] = { n:x.n, stats:{} }; });
   // His Moxfield printing beats the one EDHREC names, for every card he has one for. A deck his public list
   // doesn't show (unlisted, like Myrkul) has no feed copy, so on the PC its printings are read live once.
   // An unlisted deck is read live, at most every 10 minutes, so a new printing picked there shows on the next open.
@@ -3459,7 +3459,8 @@ function roleForIn(c, outD){
   if(outD && outD.role !== 'lands' && outD.role !== 'synergy' && R[ROLE_KEY[outD.role]]) return outD.role;
   return primaryRole(c.roles ? c : Object.assign({}, c, { roles:R }));
 }
-var BOARD_TO = { side:'your side deck', maybe:'Considering' };
+var BOARD_TO = { side:'your side deck', maybe:'Considering', shift:'the Bracket shifter' };
+var BOARD_FROM = { side:'From your side deck.', maybe:'From Considering.', shift:'From the Bracket shifter.' };
 // The toast for the last change, in Tom's words: what went where.
 function changeToast(x){
   x = x || LASTCHG; if(!x) return '';
@@ -3468,8 +3469,9 @@ function changeToast(x){
     t = 'Swapped ' + o + ' out for ' + i + '.';
     if(x.to === 'side') t += x.from === 'side' ? ' ' + o + ' takes its place in your side deck.' : ' ' + o + ' is now in your side deck.';
     else if(x.to === 'maybe') t += ' ' + o + ' is now in Considering.';
+    if(x.from === 'shift') t += ' ' + i + ' came out of the Bracket shifter.';
   } else if(x.inn){
-    t = x.from === 'side' ? 'Moved ' + i + ' from your side deck into the deck.' : 'Added ' + i + ' to the deck.';
+    t = x.from === 'side' || x.from === 'shift' ? 'Moved ' + i + ' from ' + BOARD_TO[x.from] + ' into the deck.' : 'Added ' + i + ' to the deck.';
   } else if(x.out){
     t = x.to ? 'Moved ' + o + ' to ' + BOARD_TO[x.to] + '.' : 'Cut ' + o + ' from the deck.';
   }
@@ -3524,8 +3526,8 @@ function changeDeck(outName, inCard, why, undo, o){
     else { boardAdd(to, outD.n, 1); x.to = to; }
   }
   if(e && !e.basic){
-    var from = o.from !== undefined ? o.from : (boardQty('side', e.n) > 0 ? 'side' : '');
-    if(from === 'side' && boardTake('side', e.n)) x.from = 'side';
+    var from = o.from !== undefined ? o.from : (boardQty('side', e.n) > 0 ? 'side' : boardQty('shift', e.n) > 0 ? 'shift' : '');
+    if((from === 'side' || from === 'shift') && boardTake(from, e.n)) x.from = from;
     if(boardQty('maybe', e.n) > 0) x.maybe = true;
   }
   LASTCHG = x;
@@ -3574,7 +3576,61 @@ function boardTake(b, n){
   for(var i = 0; i < L.length; i++) if(sameName(L[i].n, n) || sameName(n, L[i].n)){ var nm = L[i].n; L[i].q--; if(L[i].q <= 0) L.splice(i, 1); return nm; }
   return null;
 }
-var BOARD_WORD = { side:'side deck', maybe:'Considering' };
+var BOARD_WORD = { side:'side deck', maybe:'Considering', shift:'Bracket shifter' };
+/* The Bracket shifter (Tom, 2026-12-28: "Remove the offending cards and combos from the B3 decks, put them in a new section
+   called Bracket shifter"): a third board, S.boards.shift, for the cards that would make a bracket 3 deck a bracket 4 one.
+   It stays in Brewing Station; Moxfield has no such list. shiftFind(res): what breaks the bracket now, from the combo
+   list ENGINE.combos() gives. Fast mana over the limit goes, and for the combos the fewest cards that break them all (never
+   the commander). Game Changers past the limit are his pick, so they come back as `over`. */
+function shiftFind(res){
+  var out = { move:[], over:0, gcs:[] }; if(!S.cmd || S.old || !(S.bracket <= 3)) return out;
+  var gcs = gcsIn(), isCmd = function(n){ return [S.cmd, S.partner].some(function(c){ return c && (sameName(c.n, n) || sameName(n, c.n)); }); };
+  var fast = gcs.filter(function(n){ return isFastGC({ n:n }) && !isCmd(n); }).slice(fastLimit());
+  fast.forEach(function(n){ out.move.push({ n:n, why:'Permanent fast mana' }); });
+  var gone = function(n){ return out.move.some(function(x){ return sameName(x.n, n) || sameName(n, x.n); }); };
+  var all = res && res.inDeck || [], bad = all.filter(function(o){ return o.breaks && !o.cards.some(gone); });
+  while(bad.length){
+    var ct = {}; bad.forEach(function(o){ o.cards.forEach(function(n){ if(!isCmd(n)) ct[n] = (ct[n] || 0) + 1; }); });
+    var tot = function(n){ return all.filter(function(o){ return o.cards.indexOf(n) >= 0; }).length; };
+    var pick = Object.keys(ct).sort(function(a, b){ return ct[b] - ct[a] || tot(b) - tot(a) || a.localeCompare(b); })[0]; if(!pick) break;
+    var w = []; bad.forEach(function(o){ if(o.cards.indexOf(pick) >= 0) o.cards.forEach(function(n){ if(n !== pick && w.indexOf(n) < 0) w.push(n); }); });
+    out.move.push({ n:pick, why:w.length ? 'Two-card combo with ' + w.join(', ') : 'Destroys all lands' });
+    bad = bad.filter(function(o){ return o.cards.indexOf(pick) < 0; });
+  }
+  out.gcs = gcs.filter(function(n){ return !gone(n) && !isCmd(n); });
+  out.over = Math.max(0, gcs.filter(function(n){ return !gone(n); }).length - gcLimit());
+  return out;
+}
+var SHF = null;
+// The line above the deck when it breaks its bracket. Filled in once the combo list is read.
+function shiftNote(){
+  var id = CUR; SHF = null;
+  if(!$('shiftNote') || S.old || !(S.bracket <= 3) || !window.ENGINE) return;
+  ENGINE.combos().then(function(res){
+    var box = $('shiftNote'); if(!box || CUR !== id || APP.view !== 'deck') return;
+    var f = SHF = shiftFind(res), h = ''; if(!f.move.length && !f.over){ box.innerHTML = ''; return; }
+    if(f.move.length) h += '<p><b>Not allowed at bracket ' + S.bracket + ':</b> ' + f.move.map(function(x){ return esc(x.n) + ' (' + esc(x.why.charAt(0).toLowerCase() + x.why.slice(1)) + ')'; }).join('; ') + '.</p>' +
+      '<button class="bs-btn bs-sm bs-primary" type="button" data-shiftall>Move to the Bracket shifter</button>';
+    if(f.over) h += '<p><b>' + (f.gcs.length > gcLimit() ? f.gcs.length : f.over + gcLimit()) + ' Game Changers, bracket ' + S.bracket + ' allows ' + gcLimit() + '.</b> Press ' + f.over + ' to move to the Bracket shifter.</p>' +
+      '<div class="bs-chips">' + f.gcs.map(function(n){ return '<button class="bs-chip" type="button" data-shiftone="' + esc(n) + '">' + esc(n) + '</button>'; }).join('') + '</div>';
+    box.innerHTML = '<div class="bs-callout bs-warn">' + ico('warn') + '<div class="sh-err">' + h + '</div></div>';
+  }, function(){});
+}
+function shiftClick(e){
+  var one = e.target.closest && e.target.closest('[data-shiftone]'), all = e.target.closest && e.target.closest('[data-shiftall]');
+  if(!one && !all) return false;
+  shiftMove(one ? [{ n:one.getAttribute('data-shiftone'), why:'Game Changer over the limit' }] : SHF ? SHF.move : []); return true;
+}
+function shiftMove(list){
+  var done = [], r = boardEdit(function(){
+    list.forEach(function(x){
+      for(var i = S.deck.length - 1; i >= 0; i--) if(sameName(S.deck[i].n, x.n) || sameName(x.n, S.deck[i].n)){
+        var n = S.deck[i].n; S.deck.splice(i, 1); boardAdd('shift', n, 1); boardList('shift').forEach(function(y){ if(y.n === n) y.why = x.why; }); done.push(n); break; }
+    });
+    return done.length ? true : 'Nothing to move.';
+  });
+  if(r === true) toast('Moved ' + done.map(function(n){ return '<b>' + esc(n) + '</b>'; }).join(', ') + ' to the Bracket shifter.', { undo:undoTop() }); else toast(esc(r), { kind:'bad' });
+}
 function boardEdit(fn){
   pushUndo('');
   var r = fn();
@@ -3850,6 +3906,8 @@ async function importList(X, onStep, opts){
     if(X.moxId) S.mox = { id:X.moxId, name:X.name || '', url:X.url || ('https://moxfield.com/decks/' + X.moxId), updated:X.updated || '', tags:X.tags || {},
       snap:{ cmd:cmds.map(function(c){ return { n:c.n, q:1 }; }), main:list(X.main), side:list(X.side), maybe:list(X.maybe) } };
     S.boards = { side:list(X.side), maybe:list(X.maybe) };
+    // The Bracket shifter lives only here. A card Moxfield still has in the deck or side deck is there, not in both.
+    if(old && old.boards && old.boards.shift) S.boards.shift = old.boards.shift.filter(function(x){ return !(X.main || []).concat(X.side || []).some(function(m){ return moxKey(m.n) === moxKey(x.n); }); });
     S.prints = printsOf(X);
     if(X.tags) catFromMox(X.tags);
     // Cards he chose to keep when bringing in the Moxfield version (importFromMox): the 99's and the
@@ -4764,7 +4822,7 @@ function findResults(){
     };
     [d.cmd, d.partner].forEach(function(c){ if(c) put(c.n, 'Commander'); });
     (d.deck || []).forEach(function(x){ if(!x.basic) put(x.n, ''); });
-    [['side', 'Side deck'], ['maybe', 'Considering']].forEach(function(b){ ((d.boards || {})[b[0]] || []).forEach(function(x){ if(!isBasicName(x.n)) put(x.n, b[1]); }); });
+    [['side', 'Side deck'], ['maybe', 'Considering'], ['shift', 'Bracket shifter']].forEach(function(b){ ((d.boards || {})[b[0]] || []).forEach(function(x){ if(!isBasicName(x.n)) put(x.n, b[1]); }); });
   });
   var list = Object.keys(cards).map(function(k){ return cards[k]; }).sort(function(a, b){
     var x = a.n.toLowerCase().indexOf(q) === 0, y = b.n.toLowerCase().indexOf(q) === 0; return y - x || a.n.localeCompare(b.n); });
@@ -6699,7 +6757,7 @@ function catDrag(on, board){
   main.onpointerdown = null; main.ondragstart = null;
   main.classList.remove('bs-dragging'); main.classList.toggle('bs-catdnd', !!on);
   if(!on && !board) return;
-  var sel = '[data-zone] [data-card][data-board="main"],[data-zone] [data-card][data-board="side"],[data-zone] [data-card][data-board="maybe"]';
+  var sel = '[data-zone] [data-card][data-board="main"],[data-zone] [data-card][data-board="side"],[data-zone] [data-card][data-board="maybe"],[data-zone] [data-card][data-board="shift"]';
   main.ondragstart = function(e){ if(e.target.closest && e.target.closest('[data-zone]')) e.preventDefault(); };   // card pictures
   main.onpointerdown = function(e){
     if(board && boardDown(e)) return;
@@ -6787,7 +6845,7 @@ function dragIn(n, from, out, cat){
   var c = csCard(n);
   if(!c){ toast('There is no card data for <b>' + esc(n) + '</b> yet.', { kind:'bad' }); return; }
   var snap = cat != null ? catSnap() : null;
-  var r = applyChange(out, c, from === 'side' ? 'From your side deck.' : 'From Considering.', { from:from });
+  var r = applyChange(out, c, BOARD_FROM[from], { from:from });
   if(r !== true){ toast(esc(r), { kind:'bad' }); return; }
   var undo = undoTop();
   if(cat != null && catOf(c.n) !== cat){ catSet(c.n, cat); save(); catRedraw(); var u0 = undo; undo = function(){ var ok = u0(); S.cats = JSON.parse(snap); save(); catRedraw(); return ok; }; }
@@ -7116,13 +7174,13 @@ function deckGroups(lv){
       if(l.length) groups.push({ t:GROUP_PLURAL[t] || t, items:l });
     });
   }
-  [['side', 'Side deck'], ['maybe', 'Considering']].forEach(function(b){
+  [['shift', 'Bracket shifter'], ['side', 'Side deck'], ['maybe', 'Considering']].forEach(function(b){
     var l = (S.boards && S.boards[b[0]] || []).map(function(x){
       var c = isBasicName(x.n) ? basicCardOf(x.n) : poolCard(x.n);
-      return { n:x.n, q:x.q, c:c, board:b[0], sub:c ? (isBasicName(x.n) ? 'Basic land' : (ROLE_NAMES[csRoleOf(c)] || 'Synergy') + ', ' + typeShort(c)) : 'No card data yet' };
+      return { n:x.n, q:x.q, c:c, board:b[0], sub:x.why ? x.why : c ? (isBasicName(x.n) ? 'Basic land' : (ROLE_NAMES[csRoleOf(c)] || 'Synergy') + ', ' + typeShort(c)) : 'No card data yet' };
     });
     // On a computer the side deck shows even empty: somewhere to drag a card out of the 99.
-    if(l.length || (b[0] === 'side' && !phone())) groups.push({ t:b[1], items:l, board:b[0] });
+    if(l.length || (b[0] === 'side' && !phone()) || (b[0] === 'shift' && !phone() && !S.old && S.bracket <= 3)) groups.push({ t:b[1], items:l, board:b[0] });
   });
   return groups;
 }
@@ -7233,6 +7291,7 @@ function drawDeckPage(){
   // Same words as the Plan step's box (S.intentText); Claude reads them in every prompt.
   if(!asm) h += '<section class="dk-plan"><label class="lab" for="dkIntent">What this deck should do</label>' +
     '<textarea id="dkIntent" rows="3" placeholder="How it plays, how it wins, what a good game looks like.">' + esc(S.intentText || '') + '</textarea></section>';
+  if(!asm) h += '<div id="shiftNote"></div>';
   h += '<section data-zone="main"><div class="bs-section-head"><h2 class="bs-h2">The deck</h2>' + cnt + '<div class="bs-acts">' +
     '<div class="bs-seg" role="group" aria-label="Show as"><button type="button" data-lv="p:0"' + (!lv.p ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>List</button><button type="button" data-lv="p:1"' + (lv.p === 1 ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>Pictures</button>' +
     '<button type="button" data-lv="p:2"' + (lv.p === 2 ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"') + '>Assemble</button></div>' +
@@ -7269,6 +7328,7 @@ function drawDeckPage(){
   }
   function zone(g){ return g.board ? ' data-zone="' + g.board + '"' : isCat && g.cat != null ? ' data-cat="' + esc(g.cat) + '"' : ''; }
   function empty(g){
+    if(g.board === 'shift') return cnt2(g) ? '' : '<p class="bs-catdrop">Cards this deck cannot play at bracket ' + (S.bracket || 3) + ' go here.</p>';
     if(g.board) return cnt2(g) ? '' : '<p class="bs-catdrop">Drag a card here to take it out of the deck and keep it with it.</p>';
     if(cnt2(g) || !isCat) return '';
     return '<p class="bs-catdrop">' + (g.none ? 'Every card has a category.' + (touch ? '' : ' Drop a card here to take it out of its category.') : touch ? 'Tap a card and pick ' + esc(g.t) + '.' : 'Drag cards here, or tap a card and pick ' + esc(g.t) + '.') + '</p>';
@@ -7290,7 +7350,7 @@ function drawDeckPage(){
     outGs.map(function(g){ return esc(g.t) + ' ' + cnt2(g); }).join(', ') + '</span></div>' + drawGroups(outGs) + '</section>';
   h += '</div>' + (asm ? '' : '<aside class="bs-side bs-sticky" id="deckSide"></aside>') + '</div>';
   main.innerHTML = h;
-  main.onclick = function(e){ if(fltClick(e)) return; if(e.target.closest && e.target.closest('[data-trimopen]')){ window.openTrim(); return; }
+  main.onclick = function(e){ if(fltClick(e)) return; if(shiftClick(e)) return; if(e.target.closest && e.target.closest('[data-trimopen]')){ window.openTrim(); return; }
     var cf = e.target.closest && e.target.closest('[data-catsfrom]'); if(cf){ catsFrom(cf.getAttribute('data-catsfrom')); return; }
     onDeckClick(e); };
   main.oninput = fltInput;
@@ -7304,6 +7364,7 @@ function drawDeckPage(){
   if(lv.p === 2){ gotPaint(); asmFit(); }
   boardWatch();
   drawDeckSide();
+  shiftNote();
   sumSoon();
   loadBasicPics();   // the basics' art, for the list's thumbnails and the pictures alike
   backsNeeded();
@@ -7327,7 +7388,7 @@ var ALTS = { asked:{}, busy:false };
 function altNeeded(){
   if(ALTS.busy || !S.cmd) return;
   var all = [S.cmd, S.partner].filter(Boolean).map(function(c){ return poolCard(c.n) || c; })
-    .concat(S.deck.map(function(d){ return d.basic ? null : poolCard(d.n); }), ['side', 'maybe'].reduce(function(a, b){ return a.concat(boardList(b).map(function(x){ return poolCard(x.n); })); }, []));
+    .concat(S.deck.map(function(d){ return d.basic ? null : poolCard(d.n); }), ['side', 'maybe', 'shift'].reduce(function(a, b){ return a.concat(boardList(b).map(function(x){ return poolCard(x.n); })); }, []));
   var need = all.filter(function(c){ return c && c.fn === undefined && c.id && !ALTS.asked[c.id]; });
   if(!need.length) return;
   need.forEach(function(c){ ALTS.asked[c.id] = 1; });
@@ -7348,7 +7409,7 @@ function altOf(c){ return c && c.fn ? c.fn : ''; }
 function backsNeeded(){
   if(BACKS.busy || !S.cmd) return;
   var all = [S.cmd, S.partner].filter(Boolean).map(function(c){ return poolCard(c.n) || c; })
-    .concat(S.deck.map(function(d){ return d.basic ? null : poolCard(d.n); }), ['side', 'maybe'].reduce(function(a, b){ return a.concat(boardList(b).map(function(x){ return poolCard(x.n); })); }, []));
+    .concat(S.deck.map(function(d){ return d.basic ? null : poolCard(d.n); }), ['side', 'maybe', 'shift'].reduce(function(a, b){ return a.concat(boardList(b).map(function(x){ return poolCard(x.n); })); }, []));
   var need = all.filter(function(c){ return c && c.bk === undefined && c.n.indexOf(' // ') > 0 && !BACKS.asked[c.n]; });
   if(!need.length) return;
   need.forEach(function(c){ BACKS.asked[c.n] = 1; });
@@ -7392,23 +7453,25 @@ function cardMenuItems(n, board, cat){
   items.push({ label:'Open the card', icon:'deck', fn:open() });
   if(twoFaced(c)) items.push({ label:FLIP[moxKey(c.n)] ? 'Show the front' : 'Flip', icon:'flip', fn:function(){ flipCard(c.n); } });
   if(!ro && !w.cmd){
-    var here = board === 'side' && w.side ? 'side' : board === 'maybe' && w.maybe ? 'maybe' : w.main ? 'main' : w.side ? 'side' : w.maybe ? 'maybe' : '';
+    var here = board === 'side' && w.side ? 'side' : board === 'maybe' && w.maybe ? 'maybe' : board === 'shift' && w.shift ? 'shift' : w.main ? 'main' : w.side ? 'side' : w.shift ? 'shift' : w.maybe ? 'maybe' : '';
     if(here === 'main' && basic){
       items.push({ label:'One more ' + c.n, icon:'plus', fn:function(){ basicStep(c.n, 1); } });
       items.push({ label:'One fewer ' + c.n, icon:'minus', fn:function(){ basicStep(c.n, -1); } });
     } else if(here === 'main'){
       items.push({ label:'Swap', icon:'swap', fn:open({ board:'main', swap:true }) });
       items.push({ label:'Move to the side deck', icon:'side', fn:act('toside') });
+      if(S.bracket <= 3) items.push({ label:'Move to the Bracket shifter', icon:'side', fn:act('toshift') });
       if(!w.maybe) items.push({ label:'Move to Considering', icon:'side', fn:act('tomaybe') });
       if(cats().list.length) items.push({ label:'Pick its category', icon:'pencil', fn:open() });
       if(!cat) items.push({ label:isKept(c.n) ? 'Unpin' : 'Pin: never offer it as a cut', icon:'pin', fn:function(){ toggleKeep(dn); } });
       if(cat) items.push({ label:catPinned(cat, c.n) < 0 ? 'Pin to the top of ' + cat : 'Unpin', icon:'pin', fn:function(){ if(catPinned(cat, c.n) < 0) catPin(cat, c.n); else toggleKeep(c.n); } });
-    } else if(here === 'side' || here === 'maybe'){
+    } else if(here === 'side' || here === 'maybe' || here === 'shift'){
       var cb = function(){ return function(){ var cc = csCard(n) || c; if(!poolCard(cc.n) && S.pool && cc.type) inPool(Object.assign({}, cc));
-        var r = applyChange(null, cc, here === 'side' ? 'From your side deck.' : 'From Considering.', { from:here }); if(r === true) toast(changeToast(), { undo:undoTop() }); else toast(esc(r), { kind:'bad' }); }; };
-      items.push({ label:here === 'side' ? 'Move into the deck' : 'Add to the deck', icon:'plus', fn:cb() });
+        var r = applyChange(null, cc, BOARD_FROM[here], { from:here }); if(r === true) toast(changeToast(), { undo:undoTop() }); else toast(esc(r), { kind:'bad' }); }; };
+      items.push({ label:here !== 'maybe' ? 'Move into the deck' : 'Add to the deck', icon:'plus', fn:cb() });
       items.push({ label:'Swap it in for a card in the deck', icon:'swap', fn:open({ board:here, swap:true }) });
       if(here === 'side' && !w.maybe) items.push({ label:'Move to Considering', icon:'side', fn:move('side', 'maybe') });
+      if(here === 'shift') items.push({ label:'Move to the side deck', icon:'side', fn:move('shift', 'side') });
       if(here === 'maybe' && !w.side) items.push({ label:'Move to the side deck', icon:'side', fn:move('maybe', 'side') });
     } else {
       items.push({ label:'Add to the deck', icon:'plus', fn:act('indeck') });
@@ -7423,9 +7486,9 @@ function cardMenuItems(n, board, cat){
   items.push({ label:'Copy the name', icon:'copy', fn:function(){
     (navigator.clipboard ? navigator.clipboard.writeText(c.n) : Promise.reject()).then(function(){ toast('Copied <b>' + esc(c.n) + '</b>.'); }, function(){ toast('Copy failed.', { kind:'bad' }); }); } });
   if(!ro && !w.cmd && !basic){
-    var here2 = board === 'side' && w.side ? 'side' : board === 'maybe' && w.maybe ? 'maybe' : w.main ? 'main' : '';
+    var here2 = board === 'side' && w.side ? 'side' : board === 'maybe' && w.maybe ? 'maybe' : board === 'shift' && w.shift ? 'shift' : w.main ? 'main' : '';
     if(here2 === 'main') items.push({ label:'Cut from the deck', icon:'cut', kind:'bad', fn:function(){ var r = applyChange(dn, null, '', { to:null }); if(r === true) toast(changeToast(), { undo:undoTop() }); else toast(esc(r), { kind:'bad' }); } });
-    else if(here2) items.push({ label:'Remove from ' + BOARD_TO[here2], icon:'cut', kind:'bad', fn:act(here2 === 'side' ? 'rmside' : 'rmmaybe') });
+    else if(here2) items.push({ label:'Remove from ' + BOARD_TO[here2], icon:'cut', kind:'bad', fn:act('rm' + here2) });
   }
   return items;
 }
@@ -8019,7 +8082,7 @@ function nameIndex(){
   if(S.cmd){
     add(S.cmd.n); if(S.partner) add(S.partner.n); if(S.companion) add(S.companion);
     (S.deck || []).forEach(function(d){ add(d.n); });
-    ['side', 'maybe'].forEach(function(b){ ((S.boards || {})[b] || []).forEach(function(x){ add(x.n); }); });
+    ['side', 'maybe', 'shift'].forEach(function(b){ ((S.boards || {})[b] || []).forEach(function(x){ add(x.n); }); });
     (S.pool || []).forEach(function(c){ add(c.n); });
   }
   Object.keys(CARD_SEEN).forEach(add);
@@ -8103,13 +8166,13 @@ function csCard(n, opts){
   return poolCard(n) || (opts && opts.card) || (CS && CS.fetched && sameName(CS.fetched.n, n) ? CS.fetched : null);
 }
 function cardWhere(n){
-  var w = { cmd:false, main:0, d:null, side:boardQty('side', n), maybe:boardQty('maybe', n) };
+  var w = { cmd:false, main:0, d:null, side:boardQty('side', n), maybe:boardQty('maybe', n), shift:boardQty('shift', n) };
   [S.cmd, S.partner].forEach(function(c){ if(c && (sameName(c.n, n) || sameName(n, c.n))) w.cmd = true; });
   S.deck.forEach(function(d){ if(d.n === n || sameName(d.n, n) || sameName(n, d.n)){ w.main++; if(!w.d) w.d = d; } });
   return w;
 }
 // Where "Move into the deck" takes the card from: the board he tapped it on, else the side deck.
-function csFrom(w){ var b = CS && CS.opts.board; return b === 'side' && w.side ? 'side' : b === 'maybe' && w.maybe ? 'maybe' : w.side ? 'side' : w.maybe ? 'maybe' : ''; }
+function csFrom(w){ var b = CS && CS.opts.board; return b === 'side' && w.side ? 'side' : b === 'maybe' && w.maybe ? 'maybe' : b === 'shift' && w.shift ? 'shift' : w.side ? 'side' : w.shift ? 'shift' : w.maybe ? 'maybe' : ''; }
 // opts: { board (where he tapped it), card (a slim card for one not in the pool), readonly (look only:
 // Compare, the import sheet, or no deck open), swap (open straight on the swap menu) }. Opens at once
 // with the name; a card that is not in the pool fills in when Scryfall answers. A card name tapped
@@ -8203,7 +8266,7 @@ function drawCardSheet(){
   var w = cardWhere(c.n), basic = isBasicName(c.n);
   if(me.view === 'swap' && !w.cmd && !(basic && w.main)){ swmDraw(me, c); return; }
   me.view = 'card'; me.h.el.classList.remove('bs-swapview');
-  me.h.setTitle(w.cmd ? 'Commander' : w.main ? 'In the deck' : w.side ? 'Side deck' : w.maybe ? 'Considering' : 'Not in the deck');
+  me.h.setTitle(w.cmd ? 'Commander' : w.main ? 'In the deck' : w.side ? 'Side deck' : w.shift ? 'Bracket shifter' : w.maybe ? 'Considering' : 'Not in the deck');
   var fix = w.main && !basic ? roleFixOf(c.n) : '', role = w.d ? w.d.role : (basic ? 'lands' : csRoleOf(c));
   var st = c.stats && c.stats.base, cmdS = shortName(S.cmd.n);
   var lines = '';
@@ -8274,17 +8337,19 @@ function drawCardSheet(){
     // looks like the default, because he wants to keep his cards.
     acts = csAct('swap', 'swap', 'Swap', 'Compare the cards that could take its place') +
       csAct('toside', 'side', 'Move to the side deck', 'Out of the deck, kept with this deck', 'main') +
+      (S.bracket <= 3 ? csAct('toshift', 'side', 'Move to the Bracket shifter', 'Out of the deck, kept for when it plays at bracket 4') : '') +
       csAct('cut', 'cut', 'Cut from the deck', 'Not kept in the side deck or Considering', true) +
       (w.maybe ? '' : csAct('tomaybe', 'side', 'Move to Considering', 'Out of the deck, kept as an idea (the maybeboard)')) +
       (w.side ? csAct('rmside', 'cut', 'Remove from the side deck', w.side > 1 ? w.side + ' there now; the deck keeps its copy' : 'The deck keeps its copy', 'quiet') : '') +
       (w.maybe ? csAct('rmmaybe', 'cut', 'Remove from Considering', 'The deck keeps its copy', 'quiet') : '');
   } else {
     var from = csFrom(w);
-    acts = csAct('indeck', 'plus', from === 'side' ? 'Move into the deck' : 'Add to the deck', from === 'side' ? 'Out of the side deck, into the deck' : from === 'maybe' ? 'It stays in Considering too' : '') +
+    acts = csAct('indeck', 'plus', from === 'side' || from === 'shift' ? 'Move into the deck' : 'Add to the deck', from === 'shift' ? 'Out of the Bracket shifter, into the deck' : from === 'side' ? 'Out of the side deck, into the deck' : from === 'maybe' ? 'It stays in Considering too' : '') +
       (lead ? '' : csAct('swapin', 'swap', 'Swap it in for a card in the deck', from === 'side' ? 'The card you take out takes its place in the side deck' : 'The card you take out goes to your side deck')) +
       (w.side ? '' : csAct('addside', 'side', 'Add to the side deck')) +
       (w.maybe ? '' : csAct('addmaybe', 'side', 'Add to Considering', 'An idea for this deck (the maybeboard)')) +
       (w.side ? csAct('rmside', 'cut', 'Remove from the side deck', w.side > 1 ? w.side + ' there now' : '', 'quiet') : '') +
+      (w.shift ? csAct('rmshift', 'cut', 'Remove from the Bracket shifter', '', 'quiet') : '') +
       (w.maybe ? csAct('rmmaybe', 'cut', 'Remove from Considering', '', 'quiet') : '');
   }
   h += '<div class="bs-actlist">' + acts + '</div>' + csPriceLine(c);
@@ -8344,8 +8409,8 @@ function cardAction(act, c){
   if(act === 'swap' || act === 'swapin'){ me.view = 'swap'; drawCardSheet(); me.body.scrollTop = 0; return; }
   if(act === 'cut'){ r = applyChange(dn, null, '', { to:null }); if(r === true) csDone(changeToast()); else toast(esc(r), { kind:'bad' }); return; }
   if(act === 'more' || act === 'fewer'){ basicStep(c.n, act === 'more' ? 1 : -1); drawCardSheet(); return; }
-  if(act === 'toside' || act === 'tomaybe'){
-    r = applyChange(dn, null, '', { to:act === 'toside' ? 'side' : 'maybe' });
+  if(act === 'toside' || act === 'tomaybe' || act === 'toshift'){
+    r = applyChange(dn, null, '', { to:act.slice(2) });
     if(r === true) csDone(changeToast()); else toast(esc(r), { kind:'bad' });
     return;
   }
@@ -8362,8 +8427,8 @@ function cardAction(act, c){
     return;
   }
   // His own removal from a board: the only way a card leaves the side deck or Considering.
-  if(act === 'rmside' || act === 'rmmaybe'){
-    var fb = act === 'rmside' ? 'side' : 'maybe';
+  if(act === 'rmside' || act === 'rmmaybe' || act === 'rmshift'){
+    var fb = act.slice(2);
     r = boardEdit(function(){ return boardTake(fb, c.n) ? true : c.n + ' is not in ' + BOARD_TO[fb] + '.'; });
     if(r === true) csDone('Removed <b>' + esc(c.n) + '</b> from ' + BOARD_TO[fb] + '.'); else toast(esc(r), { kind:'bad' });
   }
