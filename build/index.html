@@ -1720,6 +1720,14 @@ function primaryRole(c){
   return 'synergy';
 }
 var BASICS = { W:'Plains', U:'Island', B:'Swamp', R:'Mountain', G:'Forest' };
+/* Extraplanar Lens doubles every land that shares the exiled land's name, the other players' too. Snow basics have a
+   name of their own, so a deck with the Lens runs them (Tom, 2026-12-31: "Extraplanar lens should be snow lands"). */
+var LENS = 'Extraplanar Lens';
+function hasLens(deck){ return (deck || S.deck || []).some(function(d){ return d.n === LENS; }); }
+function basicBase(n){ return String(n || '').replace(/^snow-covered /i, ''); }
+function basicName(col, deck){ return (hasLens(deck) ? 'Snow-Covered ' : '') + (BASICS[col] || 'Wastes'); }
+function plainBasics(){ return S.deck.filter(function(d){ return d.basic && !/^snow-covered /i.test(d.n); }); }
+function snowBasics(){ var l = plainBasics(); l.forEach(function(d){ d.n = 'Snow-Covered ' + d.n; }); return l.length; }
 function fillLands(deck, used, ranked, target){
   if(target == null) target = S.quotas.lands;
   var have = deck.filter(function(d){ return d.role === 'lands'; });
@@ -1742,13 +1750,13 @@ function fillLands(deck, used, ranked, target){
   while(have.length < target){
     var src = landSources(deck), best = cols[0], gap = -1e9;
     cols.forEach(function(col){ var g = (S.sources[col] || 0) - (src[col] || 0); if(g > gap){ gap = g; best = col; } });
-    var nm = best === 'C' ? 'Wastes' : BASICS[best];
+    var nm = basicName(best, deck);
     var e = { n:nm, role:'lands', mv:0, why:'Basic land for ' + (best === 'C' ? 'colourless' : best) + ' sources.', basic:true, prod:[best] };
     deck.push(e); have.push(e);
   }
 }
 function cardOf(d){ return poolCard(d.n) || (d.basic ? { n:d.n, prod:d.prod || [basicColour(d.n)], type:'Basic Land', o:'', cost:'', mv:0, ci:[] } : null); }
-function basicColour(n){ for(var k in BASICS) if(BASICS[k] === n) return k; return 'C'; }
+function basicColour(n){ n = basicBase(n); for(var k in BASICS) if(BASICS[k] === n) return k; return 'C'; }
 function landSources(deck){
   var out = {};
   deck.forEach(function(d){
@@ -2259,7 +2267,7 @@ function keepRound(){
     if(R.ticked.indexOf(x.n) >= 0 && c && openSlots(job) > 0){
       var e = entry(c, job);
       e.why = x.src === 'claude' && x.why ? 'Claude: ' + x.why : ROLE_NAMES[job] + '. ' + edhLine(c) + ' ' + fitLine(c);
-      S.deck.push(e); kept++;
+      S.deck.push(e); kept++; if(e.n === LENS) snowBasics();
     } else if(passed.indexOf(x.n) < 0) passed.push(x.n);
   });
   S.side = null; D.round = null;
@@ -2280,7 +2288,7 @@ function fillJob(job){
     rankedFor(job).forEach(function(c){
       if(openSlots(job) <= 0 || inDeckAlready(c)) return;
       if(gcFull(c, S.deck)) return;
-      var e = entry(c, job); e.why = ROLE_NAMES[job] + '. ' + edhLine(c) + ' ' + fitLine(c); S.deck.push(e);
+      var e = entry(c, job); e.why = ROLE_NAMES[job] + '. ' + edhLine(c) + ' ' + fitLine(c); S.deck.push(e); if(e.n === LENS) snowBasics();
     });
   }
   return S.deck.length - before;
@@ -2750,12 +2758,12 @@ function autoFixList(r){
     S.ci.forEach(function(col){
       var gap = (S.sources[col] || 0) - (src[col] || 0);
       if(gap > 1 && (!worst || gap > worst.gap)) worst = { col:col, gap:gap };
-      if(gap < 0 && S.deck.some(function(d){ return d.basic && d.n === BASICS[col]; }) && (!spare || gap < spare.gap)) spare = { col:col, gap:gap };
+      if(gap < 0 && S.deck.some(function(d){ return d.basic && basicBase(d.n) === BASICS[col]; }) && (!spare || gap < spare.gap)) spare = { col:col, gap:gap };
     });
     if(!worst || !spare) break;
-    var bi = S.deck.findIndex(function(d){ return d.basic && d.n === BASICS[spare.col]; });
-    S.deck[bi] = { n:BASICS[worst.col], role:'lands', mv:0, why:'Basic land for ' + worst.col + ' sources.', basic:true, prod:[worst.col] };
-    log.push('Swapped a ' + BASICS[spare.col] + ' for a ' + BASICS[worst.col] + '.');
+    var bi = S.deck.findIndex(function(d){ return d.basic && basicBase(d.n) === BASICS[spare.col]; });
+    S.deck[bi] = { n:basicName(worst.col), role:'lands', mv:0, why:'Basic land for ' + worst.col + ' sources.', basic:true, prod:[worst.col] };
+    log.push('Swapped a ' + BASICS[spare.col] + ' for a ' + basicName(worst.col) + '.');
   }
   // Too few lands in the opener: one more land for the weakest synergy card.
   if(r.sim && (r.sim.t3 < 0.75 || r.sim.p3 < 0.4)){
@@ -2768,7 +2776,7 @@ function autoFixList(r){
 }
 function swapOut(d, rep, reason, log){
   var i = S.deck.indexOf(d);
-  if(rep){ S.deck[i] = entry(rep, d.role); log.push(d.n + ' out, ' + rep.n + ' in (' + reason + ').'); }
+  if(rep){ S.deck[i] = entry(rep, d.role); if(rep.n === LENS) snowBasics(); log.push(d.n + ' out, ' + rep.n + ' in (' + reason + ').'); }
   else { S.deck.splice(i, 1); log.push(d.n + ' cut (' + reason + '), no same-job replacement found.'); }
 }
 /* ============ Claude's review ============ */
@@ -2889,7 +2897,7 @@ async function applySwap(sw, mine){
   var gcs = S.deck.filter(function(d){ return d.gc; }).length - (S.deck[i].gc ? 1 : 0);
   var role = isLand(c) ? 'lands' : (S.deck[i].role !== 'lands' && c.roles[ROLE_KEY[S.deck[i].role]] ? S.deck[i].role : primaryRole(c));
   var e = entry(c, role), outD = S.deck[i]; e.why = 'Claude: ' + sw.why;
-  S.deck[i] = e; sw.done = true; sw.inn = c.n;
+  S.deck[i] = e; sw.done = true; sw.inn = c.n; if(c.n === LENS) snowBasics();
   // The card Claude takes out goes to the side deck; a side deck card that comes in leaves it (part E).
   sw.gone = '';
   if(!outD.basic){ boardAdd('side', outD.n, 1); sw.gone = outD.n; }
@@ -3472,6 +3480,7 @@ function changeToast(x){
   }
   if(x.maybe) t += ' ' + i + ' stays in Considering, marked In the deck.';
   if(x.basicDrop) t += ' Basic lands are not kept in the side deck, so the ' + esc(x.out) + ' just leaves.';
+  if(x.snow) t += ' Your ' + x.snow + ' basic land' + (x.snow === 1 ? ' is' : 's are') + ' now snow-covered, so the Lens only doubles yours.';
   if(x.score) t += ' Deck score ' + ENGINE.scorePair(x.score.from, x.score.to) + '.';
   if(x.guide) t += ' Guidelines: ' + x.guide + '.';
   return t;
@@ -3510,9 +3519,12 @@ function changeDeck(outName, inCard, why, undo, o){
   // No 100-card cap on his own adds: he over-adds, then culls (Tom, 2026-10-19).
   if(undo) pushUndo(outName || e.n);
   if(outD && e) S.deck[i] = e; else if(outD) S.deck.splice(i, 1); else S.deck.push(e);
+  var snow = 0;
+  if(e && e.n === LENS) snow = snowBasics();
+  else if(e && e.basic && hasLens() && basicBase(e.n) === e.n) e.n = 'Snow-Covered ' + e.n;
   // The side deck and Considering (parts B and E): nothing leaves the 99 unless it goes somewhere,
   // except on his own Cut.
-  var x = { out:outD ? outD.n : null, inn:e ? e.n : null, to:null, from:null, maybe:false, basicDrop:false };
+  var x = { out:outD ? outD.n : null, inn:e ? e.n : null, to:null, from:null, maybe:false, basicDrop:false, snow:snow };
   // Any card leaving the 99 goes to the side deck unless the caller says otherwise: his own Cut
   // passes to:null, his "Move to Considering" passes to:'maybe'.
   var to = o.to !== undefined ? o.to : (outD ? 'side' : null);
@@ -7303,6 +7315,10 @@ function drawDeckPage(){
   var snapN = S.mox && S.mox.snap ? (S.mox.snap.main || []).reduce(function(s, x){ return s + (x.q || 1); }, 0) : -1;
   if(!moxQuiet() && total !== 100 && snapN >= 0 && snapN + (S.partner ? 2 : 1) === total && !moxDiff().count) h += '<div class="bs-callout bs-warn">' + ico('warn') + '<p><b>Moxfield\'s Main Deck had ' + snapN + ' cards when this copy came in,</b> so the deck has ' + total + '. ' +
     (total > 100 ? 'Cut ' + (total - 100) + ' here or on Moxfield.' : 'Add ' + (100 - total) + ' here or on Moxfield.') + ' If you were still changing it on Moxfield, bring in the newer version once it shows.</p></div>';
+  // A deck that already had the Lens with ordinary basics: he makes them snow himself, one press.
+  var plainN = !S.old && hasLens() ? plainBasics().length : 0;
+  if(plainN) h += '<div class="bs-callout bs-warn">' + ico('warn') + '<div class="sh-err"><p><b>Extraplanar Lens also doubles your opponents\' ordinary basics.</b></p>' +
+    '<button class="bs-btn bs-sm bs-primary" type="button" data-snow>Make ' + (plainN === 1 ? 'the basic' : 'all ' + plainN + ' basics') + ' snow-covered</button></div></div>';
   // The deck's plan, editable right here (Tom, 2026-11-16: "update the plan without having to start a Claude prompt").
   // Same words as the Plan step's box (S.intentText); Claude reads them in every prompt.
   if(!asm) h += '<section class="dk-plan"><label class="lab" for="dkIntent">What this deck should do</label>' +
@@ -7608,6 +7624,11 @@ function onDeckClick(e){
   var fl = t.closest('[data-flip]'); if(fl){ flipCard(fl.getAttribute('data-flip')); return; }
   var ow = t.closest('[data-own]'); if(ow){ ownMore(ow.getAttribute('data-own'), ow.getAttribute('data-n')); return; }
   var gt = t.closest('[data-got]'); if(gt){ gotToggle(gt.getAttribute('data-got'), +gt.getAttribute('data-q') || 0); return; }
+  if(t.closest('[data-snow]')){
+    if(S.old) return;
+    pushUndo(''); var sn = snowBasics(); S.side = null; save(); afterEdit();
+    toast(sn + ' basic land' + (sn === 1 ? ' is' : 's are') + ' now snow-covered.', { undo:undoTop() }); return;
+  }
   if(t.closest('[data-gotclear]')){ gotClear(); return; }
   if(t.closest('[data-wishsend]')){ wishSend(wishLeft().send); return; }
   if(t.closest('[data-collread]')){ collRead(); return; }

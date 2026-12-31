@@ -1382,7 +1382,7 @@ E.downgrades = swapMemo('down', function(opts){
       });
       if(!fits.length && job === 'lands' && o.pri > 0){
         // No fair nonbasic land: a basic land of the deck's main colour does the job.
-        var col = (S.ci || [])[0], bn = col ? BASICS[col] : 'Wastes';
+        var col = (S.ci || [])[0], bn = basicName(col);
         fits.push({ i:{ c:{ n:bn, type:'Basic Land — ' + bn, o:'', cost:'', mv:0, ci:[], prod:[col || 'C'], legal:'legal', kw:[], basic:true, stats:{} }, f:{}, v:0.05 }, iv:0.05, rank:0.05 });
       }
       if(!fits.length){ if(o.pri > 0) stuck.push(o.r.n); return; }
@@ -1525,7 +1525,7 @@ async function avgFetch(path){
     return v;
   }catch(e){ return null; }
 }
-function isBasicName(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mountain|forest)$|^wastes$/i.test(n); }
+function isBasicName(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mountain|forest|wastes)$/i.test(n); }
 E.edhrec = async function(opts){
   opts = opts || {};
   var out = { url:'', header:'', decks:0, rank:null, salt:null, themes:[], lists:[], average:null, note:'', theme:opts.theme || '', bracket:opts.bracket || null, budget:opts.budget || '',
@@ -1693,7 +1693,7 @@ function basicDemand(o){
   if(!m) return 0;
   return { two:2, three:3, x:2 }[m[1]] || 1;
 }
-function isBasicN(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mountain|forest)$|^wastes$/i.test(n || ''); }
+function isBasicN(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mountain|forest|wastes)$/i.test(n || ''); }
 // A row for a card that is not in the deck yet, read the way ctx() reads deck rows.
 function mkRow(c){
   var r = { n:c.n, q:1, c:c, role:'', cmd:false, basic:isBasicN(c.n) || (c.type ? isBasic(c) : false), must:false, d:null, missing:false };
@@ -2136,14 +2136,14 @@ E.guideFix = function(key){
     // Staples swap any card of their job, lands included, but never a card another guideline needs.
     if(key === 'staples') cuts = X.rows.filter(function(r){ return !r.cmd && !r.basic && !r.must && !r.missing && !prot[lc(r.n)] && !prot[front(r.n)] && !stapleOf(r.n) && (r.f.land || safeCut(gBits(r, K))); }).sort(function(a, z){ return val(a) - val(z); });
     if(F.basics && !pool.length){
-      var col = (S.ci || [])[0], bn = col ? BASICS[col] : 'Wastes';
+      var col = (S.ci || [])[0], bn = basicName(col);
       pool = [{ c:{ n:bn, type:'Basic Land — ' + bn, o:'', cost:'', mv:0, ci:[], prod:[col || 'C'], legal:'legal', kw:[], basic:true, stats:{} }, b:{ land:1 }, v:0 }];
       pool[0].need = null;
     }
     var pairs = fixPairs(X, K, cuts, pool, function(o, a){ return F.why(o, a, K, t); }, 10);
     // Lands: when the pool runs out of lands, basics fill the rest.
     if(F.basics && pairs.length < 5){
-      var col2 = (S.ci || [])[0], bn2 = col2 ? BASICS[col2] : 'Wastes', usedO = {};
+      var col2 = (S.ci || [])[0], bn2 = basicName(col2), usedO = {};
       pairs.forEach(function(p){ usedO[p.out] = 1; });
       var need = Math.max(0, 38 - (G.T.landish || 0)) - pairs.length;
       cuts.filter(function(o){ return !usedO[o.n]; }).slice(0, Math.min(need, 5 - pairs.length)).forEach(function(o){
@@ -2351,7 +2351,7 @@ E.manaTune = function(){
       var prod = c.prod || [], fix = short.filter(function(k){ return prod.indexOf(k) >= 0; }).length;
       return { c:c, v:val(c, false) + fix * 0.15 + (tapped(c) ? -0.1 : 0.05) - (TN[lc(c.n)] ? 0.15 : 0), fix:fix, tap:tapped(c) };
     }).filter(function(a){ return (a.c.prod || []).some(function(k){ return ci.indexOf(k) >= 0; }); }).sort(function(a, b){ return b.v - a.v; });
-    short.forEach(function(k){ var bn = BASICS[k]; if(bn) landIn.push({ c:{ n:bn, type:'Basic Land — ' + bn, o:'', cost:'', mv:0, ci:[], prod:[k], legal:'legal', kw:[], basic:true, stats:{} }, v:-1, fix:1, tap:false }); });
+    short.forEach(function(k){ var bn = BASICS[k] && basicName(k); if(bn) landIn.push({ c:{ n:bn, type:'Basic Land — ' + bn, o:'', cost:'', mv:0, ci:[], prod:[k], legal:'legal', kw:[], basic:true, stats:{} }, v:-1, fix:1, tap:false }); });
     var landOut = lands.filter(function(r){ return !r.cmd && !r.must && !prot[lc(r.n)] && !prot[front(r.n)]; }).map(function(r){
       // A land that makes only colourless mana is a utility land picked on purpose (Darksteel Citadel, Reliquary Tower): never 'only colours you have plenty of'.
       var prod = r.c.prod || [], col = prod.filter(function(k){ return ci.indexOf(k) >= 0; }), onlyOver = col.length > 0 && col.every(function(k){ return over.indexOf(k) >= 0; });

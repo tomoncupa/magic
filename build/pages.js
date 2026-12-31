@@ -35,7 +35,7 @@ function roleName(r){ return (typeof ROLE_NAMES !== 'undefined' && ROLE_NAMES[r]
 function curId(){ return typeof CUR !== 'undefined' ? CUR : ''; }
 function isLandC(c){ try{ return !!c && !!c.type && typeof isLand === 'function' && isLand(c); }catch(e){ return false; } }
 function isBasicC(c){ try{ return !!c && !!c.type && typeof isBasic === 'function' && isBasic(c); }catch(e){ return false; } }
-function isBasicName(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mountain|forest)$|^wastes$/i.test(n || ''); }
+function isBasicName(n){ return /^(?:snow-covered )?(?:plains|island|swamp|mountain|forest|wastes)$/i.test(n || ''); }
 function rolesC(c){ try{ return (c && (c.roles || (c.type != null && typeof rolesOf === 'function' ? rolesOf(c) : null))) || {}; }catch(e){ return {}; } }
 function gcC(c){ try{ return !!c && (typeof isGC === 'function' ? isGC(c) : !!c.gc); }catch(e){ return !!(c && c.gc); } }
 function pipsOf(ci){ return typeof pipHtml === 'function' ? pipHtml(ci || []) : ''; }
